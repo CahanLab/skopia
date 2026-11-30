@@ -61,3 +61,64 @@ existing diffexp / marker-gene plumbing.
   new figure, and a Panels *Save* holding the old id then updates that one
   (refused if it is another kind). Checking the record's kind and title
   before an update would catch it.
+
+## Found while writing the docs (2026-11-30, not fixed)
+
+Verified by running it (browser or a test script):
+
+- **Log1p with a cell mask does nothing.** `run_log1p` passes `out=` a
+  boolean-indexed copy (`np.log1p(csr.data[mask], out=csr.data[mask])`,
+  adaptor.py ~9447; the dense branch has the same shape), so the data is
+  unchanged, yet the step is logged as done.
+- **Record panel says a Cell subset step "runs on the whole dataset"**, but the
+  exported notebook replays the recorded selection: the notebook reproduced
+  `leiden_mesen` 231/208/161 exactly. Same stale wording in the export header
+  for marker genes, diffusion map, stemFinder and CNV, which also replay.
+- **Combine Neighbors text is stale**: says the result replaces
+  `obsp['connectivities']` and becomes the default graph; it writes
+  `combined_connectivities`, and the success message tells you to re-run into
+  `connectivities` although Leiden/UMAP now have a kNN graph picker.
+- **README's "Leiden on the spatial graph finds spatial domains"** (now removed
+  from the README): on `toy_spatial_3sections` it gives 14 geometric patches;
+  domains need Combine Neighbors (the spatial-domains tutorial shows both).
+- File menu *Combine datasets…* subtitle "Place 2+ ST h5ads left-to-right"
+  predates non-spatial combine. Localize reference picker preselects the first
+  spatial dataset, not an obvious match.
+- Panels tab tooltip still says "(unsaved)"; Figures tab tooltip lists only
+  the enrichment kinds.
+
+Reported by doc writers from reading the code (check before fixing):
+
+- Expression/barplot figures with frozen mask indices have no cell-count check
+  (only Panels refuses after cells change), so they can draw the wrong cells.
+- PNGs attached to the analysis record are dropped from the saved h5ad.
+- Cell typing writes `uns['pyscn']` without the `skopia_` prefix.
+- Add species column (`.var`) and Spatial Neighbors' `section_col` are missing
+  from `_log_action`, so the notebook omits or changes them.
+- Shipped `config.yaml`: `scanpy.filter_genes.min_cells` is read by nothing
+  (field is `min_cells_pct`); `string_required_score` / `string_partner_limit`
+  are read by nothing (STRING dialog hard-codes 400 / 30);
+  `cluster_gene_sets.use_gene_mask: false` while README/CHANGELOG said on.
+- Display defaults disagree: config `point_size` 1 / `clip_percentile` 0.0,
+  store fallback 3 / 1.0, bivariate route clip 1.0.
+- Highlight layers and bivariate coloring always score with the mean pipeline,
+  even with Display set to UCell.
+- Multi-set Contour reads only `spatial` / `X_spatial`, ignoring a chosen
+  Localize map. Map quality scores only embeddings named `*pred*`/`*spatial*`.
+- Spatial Autocorrelation: `spatially_variable` comes from the analytic BH p
+  whatever the permutations say; clearing the gene subset still tests only
+  HVGs when the column exists. Its top genes go to Manual; the "Spatially
+  Variable" category is never filled.
+- Ligand-Receptor and line association take `.X` as-is (LR normalizes it
+  itself, assuming counts), with no layer choice or warning.
+- Human Exclude Genes preset includes `^ENS`, which matches every gene of an
+  Ensembl-indexed dataset.
+- DEG with 3+ groups opens Find Marker Genes with all groups ticked; marker
+  filters labeled "%" take fractions 0-1.
+- Lasso selects masked cells. A dataset whose only embedding has 3+ columns
+  cannot switch to 3D (axes picker needs >1 embedding).
+- `SKOPIA_DATA_PATH` does not load `.rds` (only File → Load… converts it).
+- The in-app Localize guide's injective numbers (2,683 spots, 7%) disagree with
+  the old README/CHANGELOG (1,522, "a few percent").
+- No LICENSE file in the repo; `backend/pyproject.toml` and `CITATION.cff`
+  say MIT.
