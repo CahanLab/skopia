@@ -1,0 +1,4 @@
+# For Read the Docs and the GitHub Pages workflow. Locally, use the pixi
+# environment instead: `pixi run -e docs docs` (see pixi.toml, feature.docs).
+mkdocs-material>=9.6
+mkdocs-glightbox>=0.4

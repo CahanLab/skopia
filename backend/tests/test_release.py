@@ -225,7 +225,7 @@ def test_prepare_refuses_and_changes_nothing(tmp_path):
     assert release.current_version(root) == '0.1.0'
 
 
-# --- version policy (README "Versioning") -------------------------------------
+# --- version policy (docs/about/versioning.md) ---------------------------------
 #
 # The bump must fit what is under Unreleased, read from each entry's marker:
 # "**Fixed:" is a fix, "**Breaking:" a breaking change, anything else a
