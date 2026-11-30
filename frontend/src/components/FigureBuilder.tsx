@@ -275,7 +275,7 @@ export default function FigureBuilder() {
           data-figure-save
           onClick={handleSave}
           disabled={saving || (!!figure.savedId && !unsaved)}
-          style={primaryButtonStyle}
+          style={{ ...primaryButtonStyle, ...(saving || (figure.savedId && !unsaved) ? { opacity: 0.45, cursor: 'default' } : {}) }}
           title="Save this figure into the dataset (Figures tab); it is written to the .h5ad when the file is saved"
         >
           {saving ? 'Saving…' : 'Save'}
