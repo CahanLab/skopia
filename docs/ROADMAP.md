@@ -50,14 +50,9 @@ existing diffexp / marker-gene plumbing.
 
 ## Panels (multi-panel embedding figures)
 
-- **Save the figure.** A Panels figure lives only in the browser store
-  (`activeFigure`): *New figure*, a page reload or a backend restart loses it, and
-  it never reaches the `.h5ad`. Persist it, most likely as a Figures-tab kind
-  in `uns['skopia_figures']` (inputs: cells, embedding + dims; params: layout,
-  per-panel colouring, overlay layers, titles, labels), so it reloads, exports
-  from the Figures tab, and is reproducible from the record. Requested
-  2026-11-25 during the Panels redesign
-  (`docs/superpowers/specs/2026-11-25-panels-redesign-design.md`); the
-  2026-09-26 figures spec had already listed it as a follow-up.
 - **PNG export gaps.** Text annotations and per-panel colour bars are drawn
   live but not in the exported PNG.
+- **Saved crops survive filtering.** A saved Panels figure keeps a crop as
+  cell indices and refuses to open once cells are removed; storing
+  `obs_names` instead would let it reopen on the cells that remain (about
+  1 MB of JSON in `uns` for a 42k-cell crop). Saving shipped 2026-11-30.
