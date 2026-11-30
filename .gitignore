@@ -1,6 +1,8 @@
 # Project docs managed outside git
 CLAUDE*
 CHANGELOG.md
+# core.ignorecase on macOS makes the line above match the docs page too.
+!docs/about/changelog.md
 
 # OS
 .DS_Store
