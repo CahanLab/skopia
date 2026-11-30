@@ -846,6 +846,27 @@ describe('the Panels figure', () => {
     expect(useStore.getState().highlightLayers.map((l) => l.id)).toContain('after')
   })
 
+  it('starts on every cell, unsaved, following Display', () => {
+    const fig = makeFigure()
+    expect(fig).toMatchObject({ allCells: true, savedId: null, savedSignature: null, scoring: null })
+  })
+
+  it('remembers whether a crop is every cell, so a save can say so', () => {
+    makeFigure()
+    useStore.getState().cropFigure([2], [[2, 2]])
+    expect(useStore.getState().activeFigure!.allCells).toBe(false)
+    useStore.getState().cropFigure([0, 1, 2], [[0, 0], [1, 1], [2, 2]], true)
+    expect(useStore.getState().activeFigure!.allCells).toBe(true)
+  })
+
+  it('records a save, and opens a saved figure in place of the current one', () => {
+    const fig = makeFigure()
+    useStore.getState().markFigureSaved('fig_3', 'sig')
+    expect(useStore.getState().activeFigure).toMatchObject({ savedId: 'fig_3', savedSignature: 'sig' })
+    useStore.getState().openFigure({ ...fig, title: 'Opened', savedId: 'fig_9' })
+    expect(useStore.getState().activeFigure).toMatchObject({ title: 'Opened', savedId: 'fig_9' })
+  })
+
   it('crops to new cells and refits the view', () => {
     makeFigure()
     useStore.getState().updateFigure({ sharedZoom: 3, sharedTargetX: 1, sharedTargetY: 1 })

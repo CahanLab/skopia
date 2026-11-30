@@ -120,6 +120,8 @@ export const FIGURE_SCHEMAS: Record<FigureKind, ParamField[]> = {
     { name: 'vmax', label: 'Colour limit (±)', type: 'nullable-number', min: 0, step: 0.1, help: 'Blank = the 99th percentile of |value|.' },
     { name: 'colormap', label: 'Colours', type: 'select', options: COLORMAP_OPTIONS },
   ],
+  // Edited in the Panels tab (lib/panelsFigureRecord), never in this form.
+  embedding_panels: [],
 }
 
 /** Turn form strings into what the backend expects: ints rounded and

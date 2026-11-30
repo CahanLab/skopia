@@ -43,6 +43,12 @@ describe('FIGURE_SCHEMAS', () => {
   })
 })
 
+describe('FIGURE_SCHEMAS for a Panels figure', () => {
+  it('has no form: its params are the Panels tab\'s own spec, saved from there', () => {
+    expect(FIGURE_SCHEMAS.embedding_panels).toEqual([])
+  })
+})
+
 describe('FIGURE_SCHEMAS marker fields', () => {
   it('marker fields are gated on the marker_key input for both expression kinds', () => {
     for (const kind of ['expression_heatmap', 'expression_dotplot'] as const) {
