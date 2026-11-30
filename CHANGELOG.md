@@ -11,6 +11,8 @@ breaks things. Each entry's bold lead names its kind: `**Fixed: …**`,
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-30
+
 - **Save a Panels figure (Panels → *Save*), and open it again from the Figures tab.** A Panels figure used to live only in the browser, so *New figure*, a reload or a backend restart lost it. *Save* now stores it in the dataset as a figure of the new kind `embedding_panels` in `uns['skopia_figures']`, next to the other figures, and it travels in the `.h5ad` once the file is saved. It is a spec, not pixels: the embedding and its two columns, the cells (every cell, or the crop's indices), the layout, each panel's colouring, title, labels and look, the overlay layers (a gene-set layer as its genes and cutoffs, a cell-set layer as its cells), and the Display scoring settings the panels were computed with. In the Figures tab it shows a summary and *Open in Panels*, which redraws it with those saved scoring settings even if Display has changed since; the Panels sidebar says so and offers *Use current Display settings*. Next to *Save*, the toolbar says whether the figure is saved; *New figure*, opening another saved figure, and leaving the page ask first when there are unsaved changes, and a re-save after a crop updates the same figure. A gene-set overlay layer is rescored with the settings it was first scored with, so its cutoffs select the same cells. A crop and a cell-set overlay layer are cell indices, so once cells are deleted or filtered such a figure (or a *Duplicate* of it) refuses to open and says why rather than drawing on the wrong cells; a figure of every cell with no cell-set layer still opens. In exported code, a cell-set layer of more than 50,000 cells (the record's selection cap) is left out of the replayed figure. Checked on the toy dataset: a 2×2 figure (cell_type, a two-gene set, a 50-cell overlay and a gene-set overlay, log1p scoring) saved, survived a page reload, and reopened with the same panels and overlay; cropped to 200 cells and re-saved, the record held the 200 indices under the same id.
 
 - **Fixed: the CNV, Cell Typing (PySCN), Differentiation (StemFinder), Pseudotime, ligand-receptor and multi-contour modals coloured the hidden Embedding when they finished on the Panels tab.** Every other colouring on Panels goes to the active panel, and these now do too, run or *Color by* alike. Checked on the toy dataset: a pseudotime computed with Panels open coloured the active panel by `dpt_pseudotime_pm` and left the Embedding's `leiden_pm` colouring alone.
@@ -617,7 +619,8 @@ breaks things. Each entry's bold lead names its kind: `**Fixed: …**`,
 ### Fixed
 - Gene set export now includes genes from all categories and folders (previously only exported the legacy flat list, which was often empty).
 
-[Unreleased]: https://github.com/CahanLab/skopia/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/CahanLab/skopia/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/CahanLab/skopia/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/CahanLab/skopia/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/CahanLab/skopia/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/CahanLab/skopia/compare/v0.3.0...v0.4.0
