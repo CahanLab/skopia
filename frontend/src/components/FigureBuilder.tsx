@@ -308,6 +308,8 @@ export default function FigureBuilder() {
           )}
           {activePanel && (
             <PanelControls
+              // Its drafts (the "Or gene" field) belong to one panel.
+              key={activePanel.id}
               panel={activePanel}
               allGeneSets={allGeneSets}
               categoricalCols={categoricalCols.map((c) => c.name)}

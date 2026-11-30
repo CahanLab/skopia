@@ -14,7 +14,7 @@ import type { Workspace } from './lib/workspaceLayout'
 import type { CellSubsetInfo } from './lib/cellSubsets'
 import type { EnrichmentSource } from './lib/enrichment'
 import type { FigureSummary } from './lib/figures'
-import { autoPanelTitle, figureDatasetKey, panelRouteTarget, type PanelColorMode, type PanelColorSpec } from './lib/figurePanels'
+import { autoPanelTitle, figureDatasetKey, panelRouteTarget, type HighlightTarget, type PanelColorMode, type PanelColorSpec } from './lib/figurePanels'
 
 export interface Schema {
   n_cells: number
@@ -1131,7 +1131,9 @@ interface AppState {
   setExpressionData: (data: ExpressionData | null) => void
   setBivariateData: (data: BivariateExpressionData | null) => void
   clearBivariateMode: () => void
-  addHighlightLayer: (layer: HighlightLayer) => void
+  // `target` pins where it goes (lib/figurePanels.highlightTarget); without
+  // one it goes where the highlight tools edit now.
+  addHighlightLayer: (layer: HighlightLayer, target?: HighlightTarget) => void
   removeHighlightLayer: (id: string) => void
   updateHighlightLayer: (id: string, patch: Partial<Omit<HighlightLayer, 'id' | 'source'>> & { source?: Partial<HighlightSource> }) => void
   clearAllHighlights: () => void
@@ -1760,8 +1762,20 @@ export const useStore = create<AppState>((set, get) => {
 
     // While Panels is colouring a figure, the highlight tools edit the
     // figure's overlay, not the dataset's (lib/figurePanels.panelRouteTarget).
-    addHighlightLayer: (layer) =>
-      set((state) => editHighlights(state, (layers) => [...layers, layer])),
+    addHighlightLayer: (layer, target) =>
+      set((state) => {
+        if (!target) return editHighlights(state, (layers) => [...layers, layer])
+        if (target.kind === 'figure') {
+          // The figure it was asked for is gone: nowhere sensible to put it.
+          const fig = state.activeFigure
+          return fig ? { activeFigure: { ...fig, overlayLayers: [...fig.overlayLayers, layer] } } : {}
+        }
+        const ds = state.datasets[target.slot]
+        if (!ds) return {}
+        const highlightLayers = [...ds.highlightLayers, layer]
+        const datasets = { ...state.datasets, [target.slot]: { ...ds, highlightLayers } }
+        return target.slot === state.activeSlot ? { highlightLayers, datasets } : { datasets }
+      }),
 
     removeHighlightLayer: (id) =>
       set((state) => editHighlights(state, (layers) => layers.filter((l) => l.id !== id), id)),

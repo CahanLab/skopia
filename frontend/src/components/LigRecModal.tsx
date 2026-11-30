@@ -15,7 +15,7 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import { useStore, cfgDefault } from '../store'
-import { appendDataset, pollTask } from '../hooks/useData'
+import { appendDataset, colorByColumn, pollTask } from '../hooks/useData'
 import NumberInput from './NumberInput'
 
 const API_BASE = '/api'
@@ -72,7 +72,6 @@ const numInput: React.CSSProperties = {
 export default function LigRecModal() {
   const isOpen = useStore((s) => s.isLigRecModalOpen)
   const setOpen = useStore((s) => s.setLigRecModalOpen)
-  const setSelectedColorColumn = useStore((s) => s.setSelectedColorColumn)
   const refreshObsSummaries = useStore((s) => s.refreshObsSummaries)
   const addScanpyAction = useStore((s) => s.addScanpyAction)
 
@@ -244,7 +243,7 @@ export default function LigRecModal() {
         result,
         timestamp: new Date().toISOString(),
       })
-      setSelectedColorColumn(result.annotation_key)
+      colorByColumn(result.annotation_key)
       close()
     } catch (e) {
       setError((e as Error).message)

@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useStore } from '../store'
-import { appendDataset, cancelTask, createFigure, pollTask, refreshSchema } from '../hooks/useData'
+import { appendDataset, cancelTask, colorByColumn, createFigure, pollTask, refreshSchema } from '../hooks/useData'
 import { datasetIdentity } from '../lib/datasetIdentity'
 import { indicesFromMask } from '../lib/cellSubsets'
 import { CNV_DEFAULTS, cleanKey, cnvBlocker, cnvParams, type CnvCluster, type CnvInputs } from '../lib/cnv'
@@ -125,8 +125,6 @@ export default function CnvModal() {
   const schema = useStore((s) => s.schema)
   const activeCellMask = useStore((s) => s.activeCellMask)
   const activeSubsetName = useStore((s) => s.activeSubsetName)
-  const selectColorColumn = useStore((s) => s.setSelectedColorColumn)
-  const setColorMode = useStore((s) => s.setColorMode)
   const refreshObsSummaries = useStore((s) => s.refreshObsSummaries)
   const refreshFigures = useStore((s) => s.refreshFigures)
   const setActiveFigureId = useStore((s) => s.setActiveFigureId)
@@ -246,8 +244,7 @@ export default function CnvModal() {
       // New .obs columns and a new score matrix: the schema and the Cell Manager lists.
       await refreshSchema()
       refreshObsSummaries()
-      selectColorColumn(res.clone_column ?? res.score_column)
-      setColorMode('metadata')
+      colorByColumn(res.clone_column ?? res.score_column)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -255,15 +252,14 @@ export default function CnvModal() {
     }
     // `inputs` is rebuilt every render from the state above; listing it keeps
     // Run from sending a stale pick.
-  }, [blocker, inputs, activeCellMask, activeSlot, refreshObsSummaries, selectColorColumn, setColorMode])
+  }, [blocker, inputs, activeCellMask, activeSlot, refreshObsSummaries])
 
   const cancel = useCallback(() => {
     if (taskId) cancelTask(taskId, activeSlot).catch(() => {})
   }, [taskId, activeSlot])
 
   const colorBy = (column: string) => {
-    selectColorColumn(column)
-    setColorMode('metadata')
+    colorByColumn(column)
   }
 
   const makeFigure = useCallback(async (cnvKey: string, obsColumn: string | null) => {

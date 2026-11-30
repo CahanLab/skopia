@@ -1,3 +1,4 @@
+import { labelLeaderStroke } from '../lib/figures'
 import { useMemo, useState, useRef, useCallback, useEffect } from 'react'
 import { layoutLabels } from '../lib/labelLayout'
 import { categoryCentroids } from '../lib/figurePanels'
@@ -1429,7 +1430,7 @@ export default function ScatterPlot({
           <line
             key={`${c.label}-leader`}
             x1={c.ax} y1={c.ay} x2={c.x} y2={c.y}
-            stroke="rgba(255,255,255,0.55)" strokeWidth={1} pointerEvents="none"
+            stroke={labelLeaderStroke(displayPreferences.backgroundColor)} strokeWidth={1} pointerEvents="none"
           />
         ))}
         {categoryLabelScreen.map((c) => (

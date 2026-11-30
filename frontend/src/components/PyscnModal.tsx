@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { appendDataset, pollTask, refreshSchema, useObsSummaries } from '../hooks/useData'
+import { appendDataset, colorByColumn, pollTask, refreshSchema, useObsSummaries } from '../hooks/useData'
 import { useStore } from '../store'
 import { LayerScaleBadge, layerOptionLabel, type LayerInfo } from './LayerScaleInfo'
 import { datasetIdentity } from '../lib/datasetIdentity'
@@ -122,8 +122,6 @@ interface Status {
 export default function PyscnModal() {
   const isOpen = useStore((s) => s.isPyscnModalOpen)
   const setOpen = useStore((s) => s.setPyscnModalOpen)
-  const selectColorColumn = useStore((s) => s.setSelectedColorColumn)
-  const setColorMode = useStore((s) => s.setColorMode)
   const activeSlot = useStore((s) => s.activeSlot)
   const schema = useStore((s) => s.schema)
   // Everything below describes one specific dataset. Loading a different file —
@@ -295,10 +293,9 @@ export default function PyscnModal() {
   }, [runTask, groupby, outPath, nCellsPerType, nTopGenes, nTopGenePairs, nTrees, nComps, layer, sourceScale])
 
   const colorBy = useCallback((column: string) => {
-    selectColorColumn(column)
-    setColorMode('metadata')
+    colorByColumn(column)
     setOpen(false)
-  }, [selectColorColumn, setColorMode, setOpen])
+  }, [setOpen])
 
   const selectedLayer = useMemo(
     () => status?.layers?.find((l) => l.name === layer),

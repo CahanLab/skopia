@@ -81,7 +81,7 @@ export function autoPanelTitle(p: PanelColorSpec): string {
 }
 
 interface SchemaLike { filename?: string | null; n_cells: number }
-type DatasetsLike = Record<string, { schema?: SchemaLike | null } | undefined>
+type DatasetsLike = Record<string, { schema?: SchemaLike | null; highlightLayers?: HighlightLayer[] } | undefined>
 interface FigureLike { slot: string; datasetKey: string | null }
 
 interface RouteState {
@@ -123,6 +123,21 @@ const NO_LAYERS: HighlightLayer[] = []
 export function editableHighlightLayers(s: RouteState): HighlightLayer[] {
   if (panelRouteTarget(s)) return s.activeFigure?.overlayLayers ?? NO_LAYERS
   return s.highlightLayers ?? NO_LAYERS
+}
+
+/** Where a new highlight layer goes, decided when the user asks for it:
+ *  a layer scored from a fetch must not follow the view or the active
+ *  dataset the user switched to while the score was in flight. */
+export type HighlightTarget = { kind: 'figure' } | { kind: 'dataset'; slot: string }
+
+export function highlightTarget(s: RouteState): HighlightTarget {
+  return panelRouteTarget(s) ? { kind: 'figure' } : { kind: 'dataset', slot: s.activeSlot }
+}
+
+/** The layers already at `target`, for picking a free colour. */
+export function highlightLayersAt(s: RouteState, target: HighlightTarget): HighlightLayer[] {
+  if (target.kind === 'figure') return s.activeFigure?.overlayLayers ?? NO_LAYERS
+  return s.datasets[target.slot]?.highlightLayers ?? NO_LAYERS
 }
 
 function layerArg(layer: string | null): string | undefined {

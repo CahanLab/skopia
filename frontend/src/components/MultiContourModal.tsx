@@ -20,7 +20,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useStore, GeneSet, GeneSetCategoryType, cfgDefault } from '../store'
-import { appendDataset, pollTask } from '../hooks/useData'
+import { appendDataset, colorByColumn, pollTask } from '../hooks/useData'
 import {
   adviseContour, adviseModules, sectionColumnCandidates,
   type Advice, type ContourGeometry,
@@ -87,7 +87,6 @@ export default function MultiContourModal() {
   const setOpen = useStore((s) => s.setMultiContourModalOpen)
   const geneSetCategories = useStore((s) => s.geneSetCategories)
   const selectedGenes = useStore((s) => s.selectedGenes)
-  const setSelectedColorColumn = useStore((s) => s.setSelectedColorColumn)
   const refreshObsSummaries = useStore((s) => s.refreshObsSummaries)
   const addScanpyAction = useStore((s) => s.addScanpyAction)
 
@@ -488,7 +487,7 @@ export default function MultiContourModal() {
             )}
             <div style={styles.actions}>
               <button style={styles.secondary} onClick={() => { setPhase('select'); setPrep(null); setDoneResult(null) }}>Run again</button>
-              <button style={styles.primary} onClick={() => { setSelectedColorColumn(doneResult.annotation_key); close() }}>
+              <button style={styles.primary} onClick={() => { colorByColumn(doneResult.annotation_key); close() }}>
                 Color by {doneResult.annotation_key}
               </button>
             </div>

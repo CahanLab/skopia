@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { defaultTitle, divergingColor, truncate, figureFilename, figureInk, type FigureRecord } from './figures'
+import { defaultTitle, divergingColor, truncate, figureFilename, figureInk, labelLeaderStroke, type FigureRecord } from './figures'
 
 const rec = (over: Partial<FigureRecord> = {}): FigureRecord => ({
   id: 'fig_3', kind: 'enrichment_heatmap', title: 'Programs by cluster', caption: '', created_at: 't', updated_at: 't',
@@ -147,5 +147,18 @@ describe('raw values in the per-group view', () => {
     const { heatmapFigureFromConfig } = await import('./figures')
     expect(heatmapFigureFromConfig({ ...base, scaleRows: false }, null).params.scale_rows).toBe(false)
     expect(heatmapFigureFromConfig(base, null).params.scale_rows).toBe(true)
+  })
+})
+
+describe('labelLeaderStroke', () => {
+  it('draws leader lines light on a dark background and dark on a light one', () => {
+    expect(labelLeaderStroke('#16213e')).toBe('rgba(255,255,255,0.55)')
+    expect(labelLeaderStroke('#000000')).toBe('rgba(255,255,255,0.55)')
+    expect(labelLeaderStroke('#ffffff')).toBe('rgba(0,0,0,0.55)')
+    expect(labelLeaderStroke('#f5f0e1')).toBe('rgba(0,0,0,0.55)')
+  })
+  it('keeps the light line for anything that is not hex', () => {
+    expect(labelLeaderStroke('white')).toBe('rgba(255,255,255,0.55)')
+    expect(labelLeaderStroke(undefined)).toBe('rgba(255,255,255,0.55)')
   })
 })

@@ -7,7 +7,7 @@ import { appendDataset, fetchJson } from '../hooks/useData'
 import { categoryCentroids, panelRequest } from '../lib/figurePanels'
 import { layoutLabels } from '../lib/labelLayout'
 import { viewTransform } from '../lib/textAnnotations'
-import { figureInk } from '../lib/figures'
+import { figureInk, labelLeaderStroke } from '../lib/figures'
 import { boundsOf, fitView, zoomLimits } from '../lib/viewFit'
 import { getColorFromScale, getBivariateColor, resolveCategoryPalette, hexToRgb } from '../lib/cellColors'
 import TextAnnotationOverlay from './TextAnnotationOverlay'
@@ -468,7 +468,7 @@ export default function FigurePanel({ figure, panel, staticView = false, isActiv
         // Read by utils/exportFigure, which redraws these labels into the PNG.
         <svg data-panel-labels data-font-px={panel.labelFontSize} style={labelSvgStyle}>
           {placedLabels.map((c) => Math.hypot(c.x - c.ax, c.y - c.ay) > panel.labelFontSize * 0.6 && (
-            <line key={`${c.id}-leader`} x1={c.ax} y1={c.ay} x2={c.x} y2={c.y} stroke="rgba(255,255,255,0.55)" strokeWidth={1} />
+            <line key={`${c.id}-leader`} x1={c.ax} y1={c.ay} x2={c.x} y2={c.y} stroke={labelLeaderStroke(panel.background)} strokeWidth={1} />
           ))}
           {placedLabels.map((c) => (
             <text

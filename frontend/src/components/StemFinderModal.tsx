@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useStore } from '../store'
-import { appendDataset, cancelTask, pollTask, refreshSchema, useObsSummaries } from '../hooks/useData'
+import { appendDataset, cancelTask, colorByColumn, pollTask, refreshSchema, useObsSummaries } from '../hooks/useData'
 import { flattenGeneSets } from './GenePanel'
 import { datasetIdentity } from '../lib/datasetIdentity'
 import { indicesFromMask } from '../lib/cellSubsets'
@@ -111,8 +111,6 @@ export default function StemFinderModal() {
   const activeCellMask = useStore((s) => s.activeCellMask)
   const activeSubsetName = useStore((s) => s.activeSubsetName)
   const geneSetCategories = useStore((s) => s.geneSetCategories)
-  const selectColorColumn = useStore((s) => s.setSelectedColorColumn)
-  const setColorMode = useStore((s) => s.setColorMode)
   const refreshObsSummaries = useStore((s) => s.refreshObsSummaries)
   const { summaries } = useObsSummaries()
   const dataset = datasetIdentity(activeSlot, schema)
@@ -234,8 +232,7 @@ export default function StemFinderModal() {
       await refreshSchema()
       refreshObsSummaries()
       if (res.columns.length) {
-        selectColorColumn(res.columns[0])
-        setColorMode('metadata')
+        colorByColumn(res.columns[0])
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -244,7 +241,7 @@ export default function StemFinderModal() {
     }
     // `inputs` is rebuilt every render from the state above; listing it keeps
     // Run from sending a stale pick.
-  }, [blocker, inputs, activeCellMask, activeSlot, refreshObsSummaries, selectColorColumn, setColorMode])
+  }, [blocker, inputs, activeCellMask, activeSlot, refreshObsSummaries])
 
   const cancel = useCallback(() => {
     if (taskId) cancelTask(taskId, activeSlot).catch(() => {})
@@ -257,8 +254,7 @@ export default function StemFinderModal() {
   })
 
   const colorBy = (column: string) => {
-    selectColorColumn(column)
-    setColorMode('metadata')
+    colorByColumn(column)
   }
 
   if (!isOpen) return null

@@ -6,7 +6,7 @@ import { mergePcaSubsetLists } from '../lib/pcaSubsets'
 import { useStore, DatasetSlot, Schema, EmbeddingData, ObsColumnData, DrawnLine, ExpressionData, BivariateExpressionData, DiffExpResult, LineAssociationResult, GeneMaskConfig, PCASubsetSummary, HighlightLayer, HighlightThresholdMode } from '../store'
 import { defaultThresholds } from '../utils/histogram'
 import { highlightSkipReason, nextHighlightColor } from '../lib/highlightLayers'
-import { editableHighlightLayers, panelRouteTarget, specForBivariate, specForColumn, specForGenes, specForScore, SPEC_NONE } from '../lib/figurePanels'
+import { highlightLayersAt, highlightTarget, panelRouteTarget, specForBivariate, specForColumn, specForGenes, specForScore, SPEC_NONE, type HighlightTarget } from '../lib/figurePanels'
 import { assertJsonResponse } from '../lib/foreignServer'
 import { pollTaskLoop, TaskStatus } from '../lib/taskPolling'
 import { mirrorTargets } from '../lib/datasetSlots'
@@ -601,6 +601,97 @@ function panelTarget(): string | null {
   return embeddingOnly > 0 ? null : panelRouteTarget(useStore.getState())
 }
 
+/** Colour by an `.obs` column: the active panel while Panels routes, else the
+ *  Embedding. Plain, not a hook, so the analysis modals that colour by their
+ *  result take the same route as the panes. */
+export function colorByColumn(name: string | null): void {
+  const panel = panelTarget()
+  const st = useStore.getState()
+  if (panel) { st.colorFigurePanel(panel, specForColumn(name)); return }
+  st.setSelectedColorColumn(name)
+  if (name) {
+    st.setColorMode('metadata')
+    st.setSelectedGenes([])
+    st.setExpressionData(null)
+  } else {
+    st.setColorMode('none')
+  }
+}
+
+/** Bring the Embedding forward on `embedding`, coloured by `column`. A panel
+ *  keeps its figure's embedding, so a new UMAP can only be shown here. */
+export function showEmbeddingColoredBy(embedding: string, column: string): void {
+  const st = useStore.getState()
+  st.setCenterPanelView('scatter')
+  st.setSelectedEmbedding(embedding)
+  onEmbedding(() => colorByColumn(column))
+}
+
+/** Add a highlight layer driven by a gene-set (or single-gene) score: fetches
+ *  the aggregated score via /api/expression/multi, seeds a default threshold,
+ *  and appends the layer. Does not change `colorMode` or any other colouring.
+ *  Where it goes and which dataset it scores are fixed before the fetch, so a
+ *  view or dataset switch while the score is in flight cannot misplace it. */
+export async function addGeneSetHighlightLayer(
+  genes: string[],
+  label: string,
+  opts: { color?: string; intensity: number; thresholdMode?: HighlightThresholdMode },
+): Promise<string | null> {
+  if (!genes.length) return null
+  const st = useStore.getState()
+  const target: HighlightTarget = embeddingOnly > 0 ? { kind: 'dataset', slot: st.activeSlot } : highlightTarget(st)
+  const slot = st.activeSlot
+  const prefs = st.displayPreferences
+  const layer = st.displayLayer && st.displayLayer !== 'X' ? st.displayLayer : undefined
+  try {
+    const body: Record<string, unknown> = {
+      genes,
+      transform: prefs.expressionTransform,
+      per_gene_norm: prefs.geneSetPerGeneNorm,
+      per_gene_clip: prefs.geneSetPerGeneClip,
+      aggregation: prefs.geneSetAggregation,
+      clip_percentile: prefs.clipPercentile,
+    }
+    if (layer) body.layer = layer
+    const data = await fetchJson<ExpressionData>(appendDataset(`${API_BASE}/expression/multi`, slot), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    const skip = highlightSkipReason(data)
+    if (skip) {
+      useStore.getState().setError(skip)
+      return null
+    }
+    const mode = opts.thresholdMode ?? 'above'
+    const { lo, hi } = defaultThresholds(data.values, mode, data.min, data.max)
+    const id = nextHighlightId()
+    const newLayer: HighlightLayer = {
+      id,
+      // Picked now, after the fetch: picked before it, two adds in flight
+      // would both see the same free colour.
+      color: opts.color ?? nextHighlightColor(highlightLayersAt(useStore.getState(), target)),
+      intensity: opts.intensity,
+      source: {
+        kind: 'geneset',
+        label,
+        genes,
+        values: data.values,
+        min: data.min,
+        max: data.max,
+        thresholdMode: mode,
+        lo,
+        hi,
+      },
+    }
+    useStore.getState().addHighlightLayer(newLayer, target)
+    return id
+  } catch (err) {
+    useStore.getState().setError((err as Error).message)
+    return null
+  }
+}
+
 export function useDataActions() {
   const {
     setSelectedEmbedding,
@@ -632,21 +723,7 @@ export function useDataActions() {
     [setSelectedEmbedding]
   )
 
-  const selectColorColumn = useCallback(
-    (name: string | null) => {
-      const panel = panelTarget()
-      if (panel) { useStore.getState().colorFigurePanel(panel, specForColumn(name)); return }
-      setSelectedColorColumn(name)
-      if (name) {
-        setColorMode('metadata')
-        setSelectedGenes([])
-        setExpressionData(null)
-      } else {
-        setColorMode('none')
-      }
-    },
-    [setSelectedColorColumn, setColorMode, setSelectedGenes, setExpressionData]
-  )
+  const selectColorColumn = useCallback((name: string | null) => colorByColumn(name), [])
 
   const colorByGene = useCallback(
     async (gene: string, transform?: string) => {
@@ -903,68 +980,9 @@ export function useDataActions() {
     }
   }, [clearBivariateMode, layoutMode, activeSlot, patchSlotState])
 
-  // Add a highlight layer driven by gene-set (or single-gene) expression score.
-  // Fetches the aggregated score via /api/expression/multi, seeds a sensible
-  // default threshold, and appends a new layer. Does NOT change `colorMode` or
-  // any other state — the layer composes on top of the active base coloring.
-  const addGeneSetHighlight = useCallback(
-    async (
-      genes: string[],
-      label: string,
-      opts: { color?: string; intensity: number; thresholdMode?: HighlightThresholdMode }
-    ): Promise<string | null> => {
-      if (!genes.length) return null
-      const layer = displayLayer && displayLayer !== 'X' ? displayLayer : undefined
-      try {
-        const body: Record<string, unknown> = {
-          genes,
-          transform: displayPreferences.expressionTransform,
-          per_gene_norm: displayPreferences.geneSetPerGeneNorm,
-          per_gene_clip: displayPreferences.geneSetPerGeneClip,
-          aggregation: displayPreferences.geneSetAggregation,
-          clip_percentile: displayPreferences.clipPercentile,
-        }
-        if (layer) body.layer = layer
-        const data = await fetchJson<ExpressionData>(appendDataset(`${API_BASE}/expression/multi`, activeSlot), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        })
-        const skip = highlightSkipReason(data)
-        if (skip) {
-          setError(skip)
-          return null
-        }
-        const mode = opts.thresholdMode ?? 'above'
-        const { lo, hi } = defaultThresholds(data.values, mode, data.min, data.max)
-        const id = nextHighlightId()
-        const newLayer: HighlightLayer = {
-          id,
-          // Picked now, after the fetch: picked before it, two adds in flight
-          // would both see the same free colour.
-          color: opts.color ?? nextHighlightColor(editableHighlightLayers(useStore.getState())),
-          intensity: opts.intensity,
-          source: {
-            kind: 'geneset',
-            label,
-            genes,
-            values: data.values,
-            min: data.min,
-            max: data.max,
-            thresholdMode: mode,
-            lo,
-            hi,
-          },
-        }
-        addHighlightLayer(newLayer)
-        return id
-      } catch (err) {
-        setError((err as Error).message)
-        return null
-      }
-    },
-    [activeSlot, displayLayer, displayPreferences.expressionTransform, displayPreferences.geneSetPerGeneNorm, displayPreferences.geneSetPerGeneClip, displayPreferences.geneSetAggregation, displayPreferences.clipPercentile, addHighlightLayer, setError]
-  )
+  // See addGeneSetHighlightLayer: where the layer goes is decided before the
+  // fetch, not after it.
+  const addGeneSetHighlight = useCallback(addGeneSetHighlightLayer, [])
 
   // Add a highlight layer driven by an explicit set of cell indices (e.g.
   // current selection, all cells of a category value). The mask is snapshotted
