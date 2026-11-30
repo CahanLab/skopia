@@ -164,9 +164,10 @@ function drawPanelLabels(ctx: CanvasRenderingContext2D, svg: SVGSVGElement, grid
   const fontPx = Number(svg.dataset.fontPx) || 13
   const num = (el: Element, a: string) => Number(el.getAttribute(a)) || 0
   ctx.save()
-  ctx.strokeStyle = 'rgba(255,255,255,0.55)'
   ctx.lineWidth = 1 * outScale
   svg.querySelectorAll('line').forEach((l) => {
+    // The live view picks the line colour for the panel's background.
+    ctx.strokeStyle = l.getAttribute('stroke') || 'rgba(255,255,255,0.55)'
     ctx.beginPath()
     ctx.moveTo(ox + num(l, 'x1') * outScale, oy + num(l, 'y1') * outScale)
     ctx.lineTo(ox + num(l, 'x2') * outScale, oy + num(l, 'y2') * outScale)

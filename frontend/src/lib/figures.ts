@@ -422,6 +422,13 @@ export function figureInk(background: unknown): FigureInk {
   return contrast(l, luminance(DARK_INK.text)) > contrast(l, luminance(LIGHT_INK.text)) ? DARK_INK : LIGHT_INK
 }
 
+/** Stroke for the line from a shifted category label back to its centroid:
+ *  the label itself is white with a dark halo and reads on anything, but a
+ *  thin translucent white line vanishes on a light background. */
+export function labelLeaderStroke(background: unknown): string {
+  return figureInk(background) === DARK_INK ? 'rgba(0,0,0,0.55)' : 'rgba(255,255,255,0.55)'
+}
+
 export function truncate(label: string, n: number): string {
   return label.length > n ? `${label.slice(0, Math.max(1, n - 1))}…` : label
 }

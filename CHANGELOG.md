@@ -11,6 +11,12 @@ breaks things. Each entry's bold lead names its kind: `**Fixed: …**`,
 
 ## [Unreleased]
 
+- **Fixed: the CNV, Cell Typing (PySCN), Differentiation (StemFinder), Pseudotime, ligand-receptor and multi-contour modals coloured the hidden Embedding when they finished on the Panels tab.** Every other colouring on Panels goes to the active panel, and these now do too, run or *Color by* alike. Checked on the toy dataset: a pseudotime computed with Panels open coloured the active panel by `dpt_pseudotime_pm` and left the Embedding's `leiden_pm` colouring alone.
+- **Fixed: *Show UMAP* in Cluster Cells by Gene Set switched the Embedding to the new UMAP but sent the cluster colouring to the active panel.** It now brings the Embedding tab forward on the new UMAP, coloured by the clusters; the panel is untouched.
+- **Fixed: a gene-set highlight layer (🖍) could land on the wrong plot or dataset.** Where it went was decided after its score came back, so switching between Embedding and Panels, or to another dataset, while the score was in flight put the layer there. It now goes where it was asked for, scored on the dataset that was active then.
+- **Fixed: a gene typed in a Panels panel's *Or gene* field and not yet applied showed up in the next panel clicked.** Each panel's controls now start from that panel.
+- **Fixed: category labels' leader lines were white and vanished on a white background,** in the Embedding, Panels panels, snapshots and the exported PNG. They are dark on a light background now, by the same contrast rule as figure titles.
+
 ## [0.6.0] - 2026-11-25
 
 - **Fixed: the code export of a split HVG run (Highly Variable Genes with *Detect within groups of*).** It was labeled exact, but it passed `split_by`, `add_union`, `add_intersection` and `min_cells_per_group` to `sc.pp.highly_variable_genes`, which accepts none of them, so the exported notebook failed at that step. It now exports the skopia call, which writes the same per-group, union and intersection columns. Its line in the analysis summary no longer reads "Selected ? highly variable genes": it gives the number of groups, the genes variable in any group and in every group, and any groups skipped as too small.

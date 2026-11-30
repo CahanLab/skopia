@@ -12,7 +12,7 @@
  */
 import React, { useEffect, useMemo, useState } from 'react'
 import { useStore, cfgDefault } from '../store'
-import { appendDataset, pollTask, refreshSchema, useDataActions, useObsSummaries } from '../hooks/useData'
+import { appendDataset, pollTask, refreshSchema, showEmbeddingColoredBy, useDataActions, useObsSummaries } from '../hooks/useData'
 import NumberInput from './NumberInput'
 
 const API_BASE = '/api'
@@ -74,7 +74,7 @@ export default function ClusterCellsByGeneSetModal() {
   const activeCellMask = useStore((s) => s.activeCellMask)
   const addScanpyAction = useStore((s) => s.addScanpyAction)
   const refreshObsSummaries = useStore((s) => s.refreshObsSummaries)
-  const { selectColorColumn, selectEmbedding } = useDataActions()
+  const { selectColorColumn } = useDataActions()
   const { summaries } = useObsSummaries()
 
   const [key, setKey] = useState('')
@@ -217,7 +217,7 @@ export default function ClusterCellsByGeneSetModal() {
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
               <button onClick={() => { selectColorColumn(result.obs_column); setSource(null) }} style={btn}>Color by clusters</button>
               {result.embedding && (
-                <button onClick={() => { selectEmbedding(result.embedding!); selectColorColumn(result.obs_column); setSource(null) }} style={btn}>Show UMAP</button>
+                <button onClick={() => { showEmbeddingColoredBy(result.embedding!, result.obs_column); setSource(null) }} style={btn}>Show UMAP</button>
               )}
               <button onClick={() => setPhase('config')} style={btnGhost}>Adjust &amp; re-run</button>
               <button onClick={() => setSource(null)} style={btnGhost}>Done</button>

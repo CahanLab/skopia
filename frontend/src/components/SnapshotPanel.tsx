@@ -1,3 +1,4 @@
+import { labelLeaderStroke } from '../lib/figures'
 import { useLayoutEffect, useRef, useCallback } from 'react'
 import { useStore, EmbeddingSnapshot } from '../store'
 import { fitFontSize, layoutLabels } from '../lib/labelLayout'
@@ -110,7 +111,7 @@ export function renderSnapshotToCanvas(
     ctx.lineJoin = 'round'
     for (const p of placed) {
       if (Math.hypot(p.x - p.ax, p.y - p.ay) > fontCss * 0.6) {
-        ctx.strokeStyle = 'rgba(255,255,255,0.55)'
+        ctx.strokeStyle = labelLeaderStroke(snap.bg)
         ctx.lineWidth = 1 * dpr
         ctx.beginPath(); ctx.moveTo(p.ax * dpr, p.ay * dpr); ctx.lineTo(p.x * dpr, p.y * dpr); ctx.stroke()
       }

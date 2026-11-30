@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useStore } from '../store'
-import { appendDataset, refreshCellSubsets, refreshSchema, useObsSummaries } from '../hooks/useData'
+import { appendDataset, colorByColumn, refreshCellSubsets, refreshSchema, useObsSummaries } from '../hooks/useData'
 import { datasetIdentity } from '../lib/datasetIdentity'
 import { dptBlocker, dptOutputName, dptParams, type DptInputs, type RootMode } from '../lib/diffusion'
 import NumberInput from './NumberInput'
@@ -107,8 +107,6 @@ export default function PseudotimeModal() {
   const activeCellMask = useStore((s) => s.activeCellMask)
   const activeSubsetName = useStore((s) => s.activeSubsetName)
   const selection = useStore((s) => s.selectedCellIndices)
-  const selectColorColumn = useStore((s) => s.setSelectedColorColumn)
-  const setColorMode = useStore((s) => s.setColorMode)
   const setColorBy = useStore((s) => s.setColorBy)
   const refreshObsSummaries = useStore((s) => s.refreshObsSummaries)
   const { summaries } = useObsSummaries()
@@ -223,8 +221,7 @@ export default function PseudotimeModal() {
       // A re-run into the same column keeps the column name, so the cached
       // colouring must be dropped for the new values to be fetched.
       setColorBy(null)
-      selectColorColumn(res.key_added)
-      setColorMode('metadata')
+      colorByColumn(res.key_added)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -232,7 +229,7 @@ export default function PseudotimeModal() {
     }
     // `inputs` is rebuilt every render from the state above; listing it keeps
     // Run from sending a stale pick.
-  }, [blocker, inputs, activeSlot, refreshObsSummaries, setColorBy, selectColorColumn, setColorMode])
+  }, [blocker, inputs, activeSlot, refreshObsSummaries, setColorBy])
 
   if (!isOpen) return null
 
