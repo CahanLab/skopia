@@ -1,0 +1,197 @@
+site_name: Skopia
+site_description: >-
+  Explore and analyze single-cell and spatial transcriptomics data in your
+  browser: load an h5ad, run the Scanpy pipeline, map cells onto tissue, and
+  export a notebook that reproduces the analysis.
+site_url: https://cahanlab.github.io/skopia/
+repo_url: https://github.com/CahanLab/skopia
+repo_name: CahanLab/skopia
+edit_uri: edit/main/docs/
+copyright: Copyright &copy; Cahan Lab, Johns Hopkins University
+
+# docs/ also holds the project's working notes (design specs, measurements,
+# the roadmap). They stay in the repository but out of the published site.
+exclude_docs: |
+  superpowers/
+  measurements/
+  ROADMAP.md
+  pyscn-upstream-issues.md
+  config.example.yaml
+
+# Fail the strict build on broken anchors and links too, not only on missing
+# pages: guide pages cross-link by heading anchor and references.md by id.
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+theme:
+  name: material
+  logo: assets/brand/skopia-mark-dark.svg
+  favicon: assets/brand/favicon.svg
+  font:
+    text: IBM Plex Sans
+    code: IBM Plex Mono
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+  icon:
+    repo: fontawesome/brands/github
+    edit: material/pencil-outline
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - navigation.indexes
+    - navigation.instant
+    - navigation.tracking
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+    - content.tabs.link
+    - toc.follow
+
+extra_css:
+  - stylesheets/skopia.css
+
+plugins:
+  - search
+  - glightbox:
+      touchNavigation: true
+      loop: false
+      effect: fade
+      zoomable: true
+
+markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.keys
+  - pymdownx.mark
+  - pymdownx.critic
+  - pymdownx.caret
+  - pymdownx.tilde
+  - pymdownx.inlinehilite
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/CahanLab/skopia
+      name: Skopia on GitHub
+    - icon: material/flask-outline
+      link: https://cahanlab.org/
+      name: Cahan Lab
+
+nav:
+  - Home: index.md
+  - Get started:
+      - getting-started/index.md
+      - Install: getting-started/installation.md
+      - Launch and first look: getting-started/first-look.md
+      - The interface: getting-started/interface.md
+      - Load your data: getting-started/loading-data.md
+  - Tutorials:
+      - tutorials/index.md
+      - From counts to clusters: tutorials/first-analysis.md
+      - Spatial domains across sections: tutorials/spatial-domains.md
+      - Gene sets and scores: tutorials/gene-sets.md
+      - Sub-clustering a population: tutorials/subclustering.md
+      - Place dissociated cells on a tissue map: tutorials/localize.md
+      - Publication figures: tutorials/figures.md
+      - From clicks to a notebook: tutorials/reproducible-record.md
+  - User guide:
+      - guide/index.md
+      - Data:
+          - Datasets, split view and compare: guide/data/datasets.md
+          - Combine datasets: guide/data/combine.md
+          - Save and export: guide/data/save-export.md
+          - Expression scale detection: guide/data/expression-scale.md
+          - The .obs manager: guide/data/obs-manager.md
+      - Viewing:
+          - Navigate and adjust embeddings: guide/viewing/embedding.md
+          - Color cells: guide/viewing/coloring.md
+          - Display settings and highlights: guide/viewing/display.md
+          - Shapes and text labels: guide/viewing/annotations.md
+      - Cells:
+          - Select, mask and delete: guide/cells/selecting.md
+          - Labels and annotations: guide/cells/labels.md
+          - Named subsets and the subset tree: guide/cells/subsets.md
+      - Analyze:
+          - Preprocess: guide/analyze/preprocess.md
+          - PCA, neighbors, UMAP, Leiden: guide/analyze/cell-analysis.md
+          - Diffusion maps and pseudotime: guide/analyze/diffusion.md
+          - Differential expression and markers: guide/analyze/differential-expression.md
+          - Cell typing (PySingleCellNet): guide/analyze/cell-typing.md
+          - Differentiation (stemFinder): guide/analyze/stemfinder.md
+          - Copy-number inference: guide/analyze/cnv.md
+          - Lines and trajectories: guide/analyze/trajectories.md
+          - Multi-genome data: guide/analyze/multi-genome.md
+      - Genes:
+          - The Genes panel: guide/genes/gene-panel.md
+          - Gene sets: guide/genes/gene-sets.md
+          - Gene set library and bundles: guide/genes/library.md
+          - Analyze a gene set: guide/genes/gene-set-analysis.md
+          - Enrichment (ORA and GSEA): guide/genes/enrichment.md
+          - Gene programs and modules: guide/genes/gene-programs.md
+      - Spatial:
+          - Spatial neighbors and autocorrelation: guide/spatial/neighbors-autocorrelation.md
+          - Contour: guide/spatial/contour.md
+          - Sections and territories: guide/spatial/sections-territories.md
+          - Cell-type neighborhoods: guide/spatial/neighborhood.md
+          - Ligand-receptor signaling: guide/spatial/ligand-receptor.md
+          - Localize: guide/spatial/localize.md
+          - Merge spots: guide/spatial/merge-spots.md
+      - Plots and figures:
+          - Expression heatmaps and dot plots: guide/plots/expression.md
+          - Composition barplots: guide/plots/barplot.md
+          - Panels: guide/plots/panels.md
+          - The Figures tab: guide/plots/figures.md
+      - Reproducibility:
+          - Analysis record and notebook export: guide/reproducibility.md
+          - Configure defaults: guide/configuration.md
+  - Reference:
+      - reference/index.md
+      - What Skopia writes to AnnData: reference/anndata-keys.md
+      - Python API: reference/python-api.md
+      - REST API: reference/rest-api.md
+      - Troubleshooting: reference/troubleshooting.md
+      - Developmental GO slim: dev-goslim.md
+  - Cite:
+      - How to cite and references: references.md
+  - About:
+      - Changelog: about/changelog.md
+      - Versioning and releases: about/versioning.md
+      - Development: about/development.md

@@ -2,14 +2,23 @@
 
 All notable changes to skopia are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/), and versions
-follow [Semantic Versioning](https://semver.org/) as set out under
-*Versioning* in the README: a patch release holds only fixes, a minor release
+follow [Semantic Versioning](https://semver.org/) as set out in
+`docs/about/versioning.md`: a patch release holds only fixes, a minor release
 adds features (and, before 1.0, may break things), a major release after 1.0
 breaks things. Each entry's bold lead names its kind: `**Fixed: …**`,
 `**Breaking: …**`, or anything else for a feature or change.
 `pixi run release` warns when the version does not fit the entries.
 
 ## [Unreleased]
+
+- **Documentation site.** Tutorials, a user guide for every tool, a reference
+  of what Skopia writes into the AnnData, and a citation page for the methods
+  it calls or reimplements, built with MkDocs Material from `docs/` and
+  published to <https://cahanlab.github.io/skopia/> by
+  `.github/workflows/docs.yml` (`pixi run -e docs docs` previews it). The
+  README now says what Skopia is, its status, how to install it and where to
+  read more; its detailed sections moved into the site. A **Docs** link in the
+  app header opens it. `CITATION.cff` gives GitHub's *Cite this repository*.
 
 ## [0.7.0] - 2026-11-30
 

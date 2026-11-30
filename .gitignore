@@ -58,3 +58,6 @@ skopia_*.png
 
 # infercnvpy baseline for the CNV benchmark, installed with pip --target
 backend/benchmarks/cnv/pylib/
+
+# MkDocs build output
+site/

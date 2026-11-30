@@ -136,7 +136,7 @@ def check_tag(root: Path, tag: str) -> str:
     return version
 
 
-# --- version policy (README, "Versioning") -----------------------------------
+# --- version policy (docs/about/versioning.md) -------------------------------
 
 _SECTION = re.compile(r'^###\s+(\w+)')
 

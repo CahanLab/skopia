@@ -1,7 +1,7 @@
 # pixi project manifest — single source of truth for the Skopia toolchain.
 #
 # Pins Python AND Node together so every contributor/user gets an identical
-# environment from `pixi.lock`. See README "Quick Start" for usage.
+# environment from `pixi.lock`. See docs/getting-started/installation.md for usage.
 #
 #   pixi install        -> create the env (Python + Node + all deps)
 #   pixi run dev        -> frontend (Vite dev server, :5173)
@@ -74,7 +74,7 @@ cmd = "python scripts/release.py version"
 
 [tasks.release]
 # `pixi run release 0.2.0`: check, test, bump, commit and tag locally.
-# Publishing is the push it prints; see "Releases" in the README.
+# Publishing is the push it prints; see "Cut a release" in docs/about/development.md.
 cmd = "python scripts/release.py prepare"
 
 [feature.dev.dependencies]
@@ -104,9 +104,26 @@ channels = [{ channel = "bioconda", priority = -1 }]
 # returns to the lock.
 gseapy = { version = "*", channel = "bioconda" }
 
+[feature.docs]
+# The documentation site (MkDocs Material). Its own environment with no
+# default feature, so building the docs never needs the scientific stack.
+# conda-forge builds are noarch, which keeps source builds out of the lock.
+
+[feature.docs.dependencies]
+python = "3.11.*"
+mkdocs-material = ">=9.6"
+mkdocs-glightbox = ">=0.4"
+
+[feature.docs.tasks]
+# `pixi run docs` serves the site with live reload on http://127.0.0.1:8001;
+# `pixi run docs-build` builds it into site/ and fails on any broken link.
+docs = "mkdocs serve --dev-addr 127.0.0.1:8001"
+docs-build = "mkdocs build --strict"
+
 [environments]
 default = { features = [], solve-group = "default" }
 dev = { features = ["dev"], solve-group = "default" }
 # Own solve group: PySCN's dependency closure must not constrain the
 # environments everyone else uses.
 pyscn = { features = ["dev", "pyscn"], solve-group = "pyscn" }
+docs = { features = ["docs"], no-default-feature = true }
