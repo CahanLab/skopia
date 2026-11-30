@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { useStore, Schema } from '../store'
-import { addGeneSetHighlightLayer, colorByColumn, showEmbeddingColoredBy } from './useData'
+import { addGeneSetHighlightLayer, colorByColumn, savePanelsFigure, showEmbeddingColoredBy } from './useData'
 
 // While Panels shows a figure of the active dataset, the panes colour its
 // active panel instead of the Embedding (lib/figurePanels.panelRouteTarget).
@@ -111,5 +111,62 @@ describe('a gene-set highlight lands where it was asked for', () => {
     expect(await pending).not.toBeNull()
     expect(useStore.getState().datasets.primary!.highlightLayers.map((l) => l.source.label)).toEqual(['heart'])
     expect(useStore.getState().datasets.secondary!.highlightLayers).toEqual([])
+  })
+})
+
+describe('saving the Panels figure', () => {
+  type Call = { method: string; url: string; body: Record<string, unknown> | null }
+  function stubFigureApi(putStatus = 200) {
+    const calls: Call[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET'
+      const body = init?.body ? JSON.parse(String(init.body)) : null
+      calls.push({ method, url, body })
+      if (method === 'PUT' && putStatus !== 200) {
+        return new Response(JSON.stringify({ detail: 'No figure' }), { status: putStatus, headers: { 'Content-Type': 'application/json' } })
+      }
+      const id = method === 'PUT' ? url.split('/').pop() : 'fig_7'
+      return new Response(JSON.stringify({ id, kind: 'embedding_panels', ...body }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }))
+    return calls
+  }
+
+  it('creates a record the first time and remembers it as saved', async () => {
+    showPanels()
+    const calls = stubFigureApi()
+    const id = await savePanelsFigure()
+    expect(id).toBe('fig_7')
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ method: 'POST', url: '/api/figures' })
+    expect(calls[0].body).toMatchObject({ kind: 'embedding_panels', inputs: { embedding: 'X_umap', cell_indices: null } })
+    expect(useStore.getState().activeFigure!.savedId).toBe('fig_7')
+    expect(useStore.getState().activeFigure!.savedSignature).not.toBeNull()
+  })
+
+  it('updates its record after that, inputs included', async () => {
+    showPanels()
+    useStore.getState().markFigureSaved('fig_3', 'old')
+    const calls = stubFigureApi()
+    expect(await savePanelsFigure()).toBe('fig_3')
+    expect(calls[0]).toMatchObject({ method: 'PUT', url: '/api/figures/fig_3' })
+    expect(calls[0].body).toHaveProperty('inputs')
+    expect(useStore.getState().activeFigure!.savedSignature).not.toBe('old')
+  })
+
+  it('makes a new record when its old one was deleted', async () => {
+    showPanels()
+    useStore.getState().markFigureSaved('fig_3', 'old')
+    const calls = stubFigureApi(404)
+    expect(await savePanelsFigure()).toBe('fig_7')
+    expect(calls.map((c) => c.method)).toEqual(['PUT', 'POST'])
+  })
+
+  it('saves to the dataset the figure was made on', async () => {
+    useStore.getState().setActiveSlot('secondary')
+    useStore.getState().createFigure([0, 1], [[0, 0], [1, 1]], 'X_umap')
+    useStore.getState().setActiveSlot('primary')
+    const calls = stubFigureApi()
+    await savePanelsFigure()
+    expect(calls[0].url).toBe('/api/figures?dataset=secondary')
   })
 })

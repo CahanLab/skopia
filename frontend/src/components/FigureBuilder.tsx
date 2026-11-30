@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useStore, FigurePanel as PanelType, FigureColorMode, ColorScale, type HighlightLayer } from '../store'
-import { useObsSummaries } from '../hooks/useData'
+import { savePanelsFigure, useObsSummaries } from '../hooks/useData'
 import { flattenGeneSets } from './GenePanel'
 import BivariateAxisPicker from './BivariateAxisPicker'
 import FigurePanel from './FigurePanel'
@@ -9,6 +9,19 @@ import { exportFigureAsPng } from '../utils/exportFigure'
 import { cellsForFigure, figureMatchesDataset, SPEC_NONE, specForBivariate, specForColumn, specForGenes, type PanelColorSpec } from '../lib/figurePanels'
 import { datasetLabel } from '../lib/datasetSlots'
 import { figureInk } from '../lib/figures'
+import { figureHasUnsavedChanges, type ScoringSnapshot } from '../lib/panelsFigureRecord'
+
+/** The saved scoring on one line, in the Display panel's terms. */
+function scoringSummary(sc: ScoringSnapshot): string {
+  const parts = [
+    sc.layer && sc.layer !== 'X' ? `layer ${sc.layer}` : '.X',
+    sc.expressionTransform === 'log1p' ? 'log1p' : 'no transform',
+    sc.geneSetScoringMethod === 'ucell' ? 'gene sets by UCell'
+      : `gene sets: ${sc.geneSetPerGeneNorm} then ${sc.geneSetAggregation}`,
+    sc.clipPercentile > 0 ? `clip ${sc.clipPercentile}%` : 'no clip',
+  ]
+  return parts.join(', ')
+}
 
 const LAYOUT_PRESETS: { label: string; rows: number; cols: number }[] = [
   { label: '1×1', rows: 1, cols: 1 },
@@ -44,6 +57,20 @@ export default function FigureBuilder() {
 
   const [exportScale, setExportScale] = useState<number>(2)
   const [isExporting, setIsExporting] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  // The live Display settings of the figure's dataset: what a figure that
+  // follows Display is drawn with, and so what its save would record.
+  const livePrefs = useStore((s) => (figure ? s.datasets[figure.slot]?.displayPreferences : undefined) ?? s.displayPreferences)
+  const liveLayer = useStore((s) => (figure ? s.datasets[figure.slot]?.displayLayer : undefined) ?? 'X')
+  // Recomputed when what a save writes could change, not on pan or zoom.
+  const unsaved = useMemo(
+    () => (figure ? figureHasUnsavedChanges(figure, livePrefs, liveLayer) : false),
+    [figure?.panels, figure?.overlayLayers, figure?.cellIndices, figure?.allCells, figure?.rows, figure?.cols,
+      figure?.title, figure?.background, figure?.pointSize, figure?.pointOpacity, figure?.showGrid, figure?.gridColor,
+      figure?.gridLineWidth, figure?.gridDivisions, figure?.scoring, figure?.savedId, figure?.savedSignature,
+      figure?.embeddingName, figure?.dimX, figure?.dimY, livePrefs, liveLayer],
+  )
 
   const allGeneSets = useMemo(() => flattenGeneSets(geneSetCategories).filter((g) => g.genes.length > 0), [geneSetCategories])
   const categoricalCols = useMemo(() => summaries.filter((s) => s.dtype === 'category' || s.dtype === 'string'), [summaries])
@@ -112,10 +139,24 @@ export default function FigureBuilder() {
   // Discarding is the way to a fresh figure (on whatever the Embedding tab
   // now shows); ask first when there is something to lose.
   const handleNewFigure = () => {
-    const coloured = figure.panels.some((p) => p.colorMode !== 'none' || p.titleEdited) || figure.overlayLayers.length > 0
-    if (coloured && !window.confirm('Discard this figure and start a new one on the current embedding?')) return
+    if (unsaved && !window.confirm('This figure has unsaved changes. Discard them and start a new figure on the current embedding?')) return
     closeFigure()
   }
+
+  const handleSave = async () => {
+    setSaving(true)
+    setSaveError(null)
+    try {
+      await savePanelsFigure()
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+  const saveStatus = saveError ? `Not saved: ${saveError}`
+    : !figure.savedId ? (unsaved ? 'Not saved' : '')
+    : unsaved ? `Unsaved changes (${figure.savedId})` : `Saved as ${figure.savedId}`
 
   return (
     <div style={containerStyle}>
@@ -213,7 +254,7 @@ export default function FigureBuilder() {
         {isCropped && allCells && (
           <button
             data-figure-all-cells
-            onClick={() => cropFigure(allCells.indices, allCells.coordinates)}
+            onClick={() => cropFigure(allCells.indices, allCells.coordinates, true)}
             style={{ ...secondaryButtonStyle, marginLeft: cropCells ? '4px' : '12px' }}
           >
             All cells
@@ -230,9 +271,23 @@ export default function FigureBuilder() {
         <button onClick={handleExport} disabled={isExporting} style={primaryButtonStyle}>
           {isExporting ? 'Exporting…' : 'Export PNG'}
         </button>
+        <button
+          data-figure-save
+          onClick={handleSave}
+          disabled={saving || (!!figure.savedId && !unsaved)}
+          style={primaryButtonStyle}
+          title="Save this figure into the dataset (Figures tab); it is written to the .h5ad when the file is saved"
+        >
+          {saving ? 'Saving…' : 'Save'}
+        </button>
         <button onClick={handleNewFigure} style={secondaryButtonStyle} title="Discard this figure and start a new one on the embedding the Embedding tab shows">
           New figure
         </button>
+        {saveStatus && (
+          <span data-figure-save-status style={{ ...labelStyle, color: saveError ? '#e94560' : unsaved ? '#e9a23b' : '#888', marginLeft: '6px' }}>
+            {saveStatus}
+          </span>
+        )}
       </div>
 
       {/* Body: grid + sidebar */}
@@ -304,6 +359,20 @@ export default function FigureBuilder() {
           ) : (
             <div style={{ ...hintStyle, marginLeft: 0, marginBottom: '10px' }}>
               Click a panel, then colour it from the Genes or Cells pane. Click a title on the plot to rename it.
+            </div>
+          )}
+          {figure.scoring && (
+            <div data-figure-scoring-notice style={noticeStyle}>
+              Scored with the Display settings saved with this figure: {scoringSummary(figure.scoring)}.
+              <div style={{ marginTop: '6px' }}>
+                <button
+                  onClick={() => updateFigure({ scoring: null })}
+                  style={secondaryButtonStyle}
+                  title="Score the panels with the Display panel's current settings instead"
+                >
+                  Use current Display settings
+                </button>
+              </div>
             </div>
           )}
           {activePanel && (

@@ -6,6 +6,7 @@ import { mergePcaSubsetLists } from '../lib/pcaSubsets'
 import { useStore, DatasetSlot, Schema, EmbeddingData, ObsColumnData, DrawnLine, ExpressionData, BivariateExpressionData, DiffExpResult, LineAssociationResult, GeneMaskConfig, PCASubsetSummary, HighlightLayer, HighlightThresholdMode } from '../store'
 import { defaultThresholds } from '../utils/histogram'
 import { highlightSkipReason, nextHighlightColor } from '../lib/highlightLayers'
+import { effectiveScoring, figureSignature, figureToRecord, scoringSnapshot, type ScoringSnapshot } from '../lib/panelsFigureRecord'
 import { highlightLayersAt, highlightTarget, panelRouteTarget, specForBivariate, specForColumn, specForGenes, specForScore, SPEC_NONE, type HighlightTarget } from '../lib/figurePanels'
 import { assertJsonResponse } from '../lib/foreignServer'
 import { pollTaskLoop, TaskStatus } from '../lib/taskPolling'
@@ -641,8 +642,12 @@ export async function addGeneSetHighlightLayer(
   const st = useStore.getState()
   const target: HighlightTarget = embeddingOnly > 0 ? { kind: 'dataset', slot: st.activeSlot } : highlightTarget(st)
   const slot = st.activeSlot
-  const prefs = st.displayPreferences
-  const layer = st.displayLayer && st.displayLayer !== 'X' ? st.displayLayer : undefined
+  // A layer on an opened saved figure scores as its panels do.
+  const scored = target.kind === 'figure' && st.activeFigure
+    ? effectiveScoring(st.activeFigure, st.displayPreferences, st.displayLayer)
+    : { prefs: st.displayPreferences, layer: st.displayLayer }
+  const prefs = scored.prefs
+  const layer = scored.layer && scored.layer !== 'X' ? scored.layer : undefined
   try {
     const body: Record<string, unknown> = {
       genes,
@@ -2415,10 +2420,45 @@ export async function fetchFigure(id: string, slot?: DatasetSlot): Promise<Figur
   return fetchJson<FigureRecord>(appendDataset(`${API_BASE}/figures/${encodeURIComponent(id)}`, slot))
 }
 
-export async function updateFigure(id: string, body: { title?: string; caption?: string; params?: Record<string, unknown> }, slot?: DatasetSlot): Promise<FigureRecord> {
+export async function updateFigure(id: string, body: { title?: string; caption?: string; params?: Record<string, unknown>; inputs?: Record<string, unknown> }, slot?: DatasetSlot): Promise<FigureRecord> {
   return fetchJson<FigureRecord>(appendDataset(`${API_BASE}/figures/${encodeURIComponent(id)}`, slot), {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   })
+}
+
+/** The live Display scoring of the dataset a Panels figure was made on. */
+export function liveScoringFor(slot: DatasetSlot): ScoringSnapshot {
+  const st = useStore.getState()
+  const ds = st.datasets[slot]
+  return scoringSnapshot(ds?.displayPreferences ?? st.displayPreferences, ds?.displayLayer ?? 'X')
+}
+
+/** Save the Panels figure as an `embedding_panels` record on its own dataset:
+ *  a new record the first time, its own record after that, and a new one
+ *  again if that record was deleted. Returns the record id. */
+export async function savePanelsFigure(): Promise<string> {
+  const fig = useStore.getState().activeFigure
+  if (!fig) throw new Error('There is no Panels figure to save')
+  const live = liveScoringFor(fig.slot)
+  const { title, inputs, params } = figureToRecord(fig, live)
+  // What this save writes: the figure may change while the request is out.
+  const signature = figureSignature(fig, live)
+  const body = { title, inputs: inputs as unknown as Record<string, unknown>, params: params as unknown as Record<string, unknown> }
+  let rec: FigureRecord | null = null
+  if (fig.savedId) {
+    try {
+      rec = await updateFigure(fig.savedId, body, fig.slot)
+    } catch (e) {
+      if ((e as { status?: number }).status !== 404) throw e
+    }
+  }
+  if (!rec) rec = await createFigure({ kind: 'embedding_panels', ...body }, fig.slot)
+  const now = useStore.getState().activeFigure
+  // Only if the figure saved is still the one showing (panel ids are minted
+  // per figure); a figure opened meanwhile has its own save state.
+  if (now && now.panels[0]?.id === fig.panels[0]?.id) useStore.getState().markFigureSaved(rec.id, signature)
+  useStore.getState().refreshFigures()
+  return rec.id
 }
 
 export async function deleteFigure(id: string, slot?: DatasetSlot): Promise<void> {

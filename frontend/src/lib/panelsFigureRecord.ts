@@ -211,3 +211,14 @@ export function buildFigureFromRecord(record: PanelsRecord, ctx: BuildContext): 
   fig.savedSignature = figureSignature(fig, p.scoring)
   return fig
 }
+
+/** Whether closing this figure would lose work: for a saved one, anything a
+ *  save would write differently; for one never saved, any colouring, title
+ *  or overlay (a fresh blank figure has nothing to lose). */
+export function figureHasUnsavedChanges(fig: Figure, prefs: DisplayPreferences, layer: string): boolean {
+  if (fig.savedId === null) {
+    return fig.title.trim() !== '' || fig.overlayLayers.length > 0 ||
+      fig.panels.some((p) => p.colorMode !== 'none' || p.titleEdited)
+  }
+  return figureSignature(fig, scoringSnapshot(prefs, layer)) !== fig.savedSignature
+}

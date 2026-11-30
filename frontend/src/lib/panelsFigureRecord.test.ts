@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import type { DisplayPreferences, Figure, FigurePanel, HighlightLayer } from '../store'
 import {
-  buildFigureFromRecord, effectiveScoring, figureSignature, figureToRecord, overlaySpecs, scoringSnapshot,
+  buildFigureFromRecord, effectiveScoring, figureHasUnsavedChanges, figureSignature, figureToRecord, overlaySpecs, scoringSnapshot,
   type PanelsRecord, type ScoringSnapshot,
 } from './panelsFigureRecord'
 
@@ -144,5 +144,23 @@ describe('buildFigureFromRecord', () => {
     const f = buildFigureFromRecord(rec, { ...ctx, geneLayers: [{ ...geneLayer, id: 'fresh' }] })
     expect(f.overlayLayers.map((l) => l.source.kind)).toEqual(['geneset', 'cellset'])
     expect(f.overlayLayers[0].id).toBe('fresh')
+  })
+})
+
+describe('figureHasUnsavedChanges', () => {
+  const prefs = { expressionTransform: 'log1p', clipPercentile: 1, geneSetScoringMethod: 'mean', geneSetPerGeneNorm: 'zscore_mad',
+    geneSetPerGeneClip: 1, geneSetAggregation: 'mean' } as unknown as DisplayPreferences
+  it('a never-saved figure has something to lose only once it is coloured, titled or overlaid', () => {
+    const blank = figure({ panels: [panel(0), panel(1)] })
+    expect(figureHasUnsavedChanges(blank, prefs, 'X')).toBe(false)
+    expect(figureHasUnsavedChanges(figure(), prefs, 'X')).toBe(true)
+    expect(figureHasUnsavedChanges({ ...blank, title: 'Limb' }, prefs, 'X')).toBe(true)
+  })
+  it('a saved figure has unsaved changes exactly when its signature moved', () => {
+    const f = figure()
+    const saved = { ...f, savedId: 'fig_1', savedSignature: figureSignature(f, LIVE) }
+    expect(figureHasUnsavedChanges(saved, prefs, 'X')).toBe(false)
+    expect(figureHasUnsavedChanges({ ...saved, sharedZoom: 4 }, prefs, 'X')).toBe(false)
+    expect(figureHasUnsavedChanges({ ...saved, pointSize: 5 }, prefs, 'X')).toBe(true)
   })
 })
