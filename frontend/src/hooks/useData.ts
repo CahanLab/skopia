@@ -3,10 +3,11 @@ import type { OraResult, EnrichmentSummary, CachedLibrary, AnyEnrichmentResult, 
 import type { FigureRecord, FigureSummary, FigureData, ExpressionDotplotData } from '../lib/figures'
 import type { TextAnnotation } from '../lib/textAnnotations'
 import { mergePcaSubsetLists } from '../lib/pcaSubsets'
-import { useStore, DatasetSlot, Schema, EmbeddingData, ObsColumnData, DrawnLine, ExpressionData, BivariateExpressionData, DiffExpResult, LineAssociationResult, GeneMaskConfig, PCASubsetSummary, HighlightLayer, HighlightThresholdMode } from '../store'
+import { useStore, newFigurePanel, DatasetSlot, Schema, EmbeddingData, ObsColumnData, DrawnLine, ExpressionData, BivariateExpressionData, DiffExpResult, LineAssociationResult, GeneMaskConfig, PCASubsetSummary, HighlightLayer, HighlightThresholdMode } from '../store'
 import { defaultThresholds } from '../utils/histogram'
 import { highlightSkipReason, nextHighlightColor } from '../lib/highlightLayers'
-import { highlightLayersAt, highlightTarget, panelRouteTarget, specForBivariate, specForColumn, specForGenes, specForScore, SPEC_NONE, type HighlightTarget } from '../lib/figurePanels'
+import { buildFigureFromRecord, effectiveScoring, figureSignature, figureToRecord, overlaySpecs, scoringSnapshot, type PanelsRecord, type ScoringSnapshot } from '../lib/panelsFigureRecord'
+import { figureDatasetKey, highlightLayersAt, highlightTarget, panelRouteTarget, specForBivariate, specForColumn, specForGenes, specForScore, SPEC_NONE, type HighlightTarget } from '../lib/figurePanels'
 import { assertJsonResponse } from '../lib/foreignServer'
 import { pollTaskLoop, TaskStatus } from '../lib/taskPolling'
 import { mirrorTargets } from '../lib/datasetSlots'
@@ -641,8 +642,12 @@ export async function addGeneSetHighlightLayer(
   const st = useStore.getState()
   const target: HighlightTarget = embeddingOnly > 0 ? { kind: 'dataset', slot: st.activeSlot } : highlightTarget(st)
   const slot = st.activeSlot
-  const prefs = st.displayPreferences
-  const layer = st.displayLayer && st.displayLayer !== 'X' ? st.displayLayer : undefined
+  // A layer on an opened saved figure scores as its panels do.
+  const scored = target.kind === 'figure' && st.activeFigure
+    ? effectiveScoring(st.activeFigure, st.displayPreferences, st.displayLayer)
+    : { prefs: st.displayPreferences, layer: st.displayLayer }
+  const prefs = scored.prefs
+  const layer = scored.layer && scored.layer !== 'X' ? scored.layer : undefined
   try {
     const body: Record<string, unknown> = {
       genes,
@@ -682,6 +687,7 @@ export async function addGeneSetHighlightLayer(
         thresholdMode: mode,
         lo,
         hi,
+        scoring: scoringSnapshot(prefs, scored.layer ?? 'X'),
       },
     }
     useStore.getState().addHighlightLayer(newLayer, target)
@@ -2415,10 +2421,114 @@ export async function fetchFigure(id: string, slot?: DatasetSlot): Promise<Figur
   return fetchJson<FigureRecord>(appendDataset(`${API_BASE}/figures/${encodeURIComponent(id)}`, slot))
 }
 
-export async function updateFigure(id: string, body: { title?: string; caption?: string; params?: Record<string, unknown> }, slot?: DatasetSlot): Promise<FigureRecord> {
+export async function updateFigure(id: string, body: { title?: string; caption?: string; params?: Record<string, unknown>; inputs?: Record<string, unknown> }, slot?: DatasetSlot): Promise<FigureRecord> {
   return fetchJson<FigureRecord>(appendDataset(`${API_BASE}/figures/${encodeURIComponent(id)}`, slot), {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   })
+}
+
+/** The live Display scoring of the dataset a Panels figure was made on. */
+export function liveScoringFor(slot: DatasetSlot): ScoringSnapshot {
+  const st = useStore.getState()
+  const ds = st.datasets[slot]
+  return scoringSnapshot(ds?.displayPreferences ?? st.displayPreferences, ds?.displayLayer ?? 'X')
+}
+
+/** Save the Panels figure as an `embedding_panels` record on its own dataset:
+ *  a new record the first time, its own record after that, and a new one
+ *  again if that record was deleted. Returns the record id. */
+export async function savePanelsFigure(): Promise<string> {
+  const fig = useStore.getState().activeFigure
+  if (!fig) throw new Error('There is no Panels figure to save')
+  const live = liveScoringFor(fig.slot)
+  const { title, inputs, params } = figureToRecord(fig, live)
+  // What this save writes: the figure may change while the request is out.
+  const signature = figureSignature(fig, live)
+  const body = { title, inputs: inputs as unknown as Record<string, unknown>, params: params as unknown as Record<string, unknown> }
+  let rec: FigureRecord | null = null
+  if (fig.savedId) {
+    try {
+      rec = await updateFigure(fig.savedId, body, fig.slot)
+    } catch (e) {
+      if ((e as { status?: number }).status !== 404) throw e
+    }
+  }
+  if (!rec) rec = await createFigure({ kind: 'embedding_panels', ...body }, fig.slot)
+  const now = useStore.getState().activeFigure
+  // Only if the figure saved is still the one showing (panel ids are minted
+  // per figure); a figure opened meanwhile has its own save state.
+  if (now && now.panels[0]?.id === fig.panels[0]?.id) useStore.getState().markFigureSaved(rec.id, signature)
+  useStore.getState().refreshFigures()
+  return rec.id
+}
+
+/** Open a saved `embedding_panels` record in the Panels tab: its cells on its
+ *  embedding, its panels, and its overlay rescored with the scoring saved
+ *  with it. Refuses a crop whose dataset no longer has the cells it was
+ *  numbered against. Returns notes on overlay layers that could not be
+ *  rescored (they are left out). */
+export async function openPanelsFigure(id: string, slot?: DatasetSlot): Promise<string[]> {
+  const st = useStore.getState()
+  const s = slot ?? st.activeSlot
+  const record = await fetchFigure(id, s) as unknown as PanelsRecord
+  if (record.kind !== 'embedding_panels') throw new Error(`${id} is not a Panels figure`)
+  const schema = st.datasets[s]?.schema
+  if (!schema) throw new Error('No dataset is loaded in that slot')
+  const inp = record.inputs
+  // A crop and a cell-set overlay are both indices numbered against n_cells.
+  const indexed = inp.cell_indices !== null || overlaySpecs(record.params).some((o) => o.kind === 'cellset')
+  if (indexed && inp.n_cells !== schema.n_cells) {
+    throw new Error(`This figure's cells were picked when the dataset had ${inp.n_cells} cells and it now has ${schema.n_cells}; the saved cells cannot be found again`)
+  }
+  const emb = await fetchJson<EmbeddingData>(appendDataset(
+    `${API_BASE}/embedding/${encodeURIComponent(inp.embedding)}?dim_x=${inp.dim_x}&dim_y=${inp.dim_y}`, s))
+  // A record made without a snapshot (through the API) scores as Display does now.
+  const scoring = record.params.scoring ?? liveScoringFor(s)
+  const notes: string[] = []
+  const geneLayers: (HighlightLayer | null)[] = []
+  for (const spec of overlaySpecs(record.params)) {
+    if (spec.kind !== 'geneset') continue
+    const sc = spec.scoring ?? scoring
+    try {
+      const body: Record<string, unknown> = {
+        genes: spec.genes,
+        transform: sc.expressionTransform,
+        per_gene_norm: sc.geneSetPerGeneNorm,
+        per_gene_clip: sc.geneSetPerGeneClip,
+        aggregation: sc.geneSetAggregation,
+        clip_percentile: sc.clipPercentile,
+      }
+      if (sc.layer && sc.layer !== 'X') body.layer = sc.layer
+      const data = await fetchJson<ExpressionData>(appendDataset(`${API_BASE}/expression/multi`, s), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      })
+      const skip = highlightSkipReason(data)
+      if (skip) throw new Error(skip)
+      geneLayers.push({
+        id: nextHighlightId(), color: spec.color, intensity: spec.intensity, size: spec.size,
+        source: { kind: 'geneset', label: spec.label, genes: spec.genes, values: data.values, min: data.min, max: data.max,
+          thresholdMode: spec.thresholdMode, lo: spec.lo, hi: spec.hi, scoring: sc },
+      })
+    } catch (e) {
+      geneLayers.push(null)
+      notes.push(`Overlay layer '${spec.label}' left out: ${(e as Error).message}`)
+    }
+  }
+  const prefs = st.datasets[s]?.displayPreferences ?? st.displayPreferences
+  const fig = buildFigureFromRecord({ ...record, params: { ...record.params, scoring } }, {
+    coordinates: emb.coordinates,
+    nCells: schema.n_cells,
+    slot: s,
+    datasetKey: figureDatasetKey(schema),
+    basePanel: (i) => newFigurePanel(i, prefs),
+    geneLayers,
+  })
+  if (fig.cellIndices.length === 0) throw new Error(`None of the figure's cells have coordinates on ${inp.embedding}`)
+  // A layer left out is a difference from the record: a save would drop it.
+  if (geneLayers.includes(null)) fig.savedSignature = null
+  useStore.getState().openFigure(fig)
+  useStore.getState().setCenterPanelView('figure')
+  return notes
 }
 
 export async function deleteFigure(id: string, slot?: DatasetSlot): Promise<void> {

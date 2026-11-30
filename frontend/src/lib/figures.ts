@@ -5,7 +5,7 @@
 import { markerParams, type MarkerSource, type DotplotOptions, DEFAULT_DOTPLOT_OPTIONS, restrictionWire, geneSetGroupWire } from './markerSelection'
 import { DEFAULT_GENE_SET_SCORING, scoringParams, type GeneSetScoring } from './geneSetScoring'
 
-export type FigureKind = 'enrichment_heatmap' | 'enrichment_network' | 'composition_barplot' | 'expression_heatmap' | 'cnv_heatmap' | 'expression_dotplot'
+export type FigureKind = 'enrichment_heatmap' | 'enrichment_network' | 'composition_barplot' | 'expression_heatmap' | 'cnv_heatmap' | 'expression_dotplot' | 'embedding_panels'
 
 export const FIGURE_KIND_LABELS: Record<FigureKind, string> = {
   enrichment_heatmap: 'Enrichment heatmap',
@@ -14,6 +14,7 @@ export const FIGURE_KIND_LABELS: Record<FigureKind, string> = {
   expression_heatmap: 'Expression heatmap',
   cnv_heatmap: 'CNV heatmap',
   expression_dotplot: 'Dot plot',
+  embedding_panels: 'Panels',
 }
 
 export interface FigureProvenance {
@@ -129,7 +130,20 @@ export interface ExpressionDotplotData {
  *  view never has to guess what it is drawing. */
 export interface FigureDataTag { figure_id?: string; kind?: FigureKind }
 
-export type FigureData = (EnrichmentHeatmapData | EnrichmentNetworkData | CrosstabData | ExpressionHeatmapData | CnvHeatmapData | ExpressionDotplotData) & FigureDataTag
+/** `figure_data` of a saved Panels figure: a summary; the Panels tab draws it. */
+export interface PanelsSummaryData {
+  embedding: string
+  dim_x: number
+  dim_y: number
+  n_cells: number
+  rows: number
+  cols: number
+  panels: { title: string; color_mode: string; source: string }[]
+  n_overlay: number
+  note: string | null
+}
+
+export type FigureData = (EnrichmentHeatmapData | EnrichmentNetworkData | CrosstabData | ExpressionHeatmapData | CnvHeatmapData | ExpressionDotplotData | PanelsSummaryData) & FigureDataTag
 
 export interface BarplotConfigLike {
   columnA: string
@@ -323,6 +337,7 @@ export function defaultTitle(kind: FigureKind, inputs: Record<string, unknown>, 
     return `Enrichment ${what}: ${keys.map((k) => labelsByKey[k] ?? k).join('; ')}`
   }
   if (kind === 'composition_barplot') return `Composition of ${String(inputs.column_a)} by ${String(inputs.column_b)}`
+  if (kind === 'embedding_panels') return `Panels: ${String(inputs.embedding)}`
   if (kind === 'cnv_heatmap') return `CNV heatmap: ${String(inputs.key)}${inputs.obs_column ? ` by ${String(inputs.obs_column)}` : ''}`
   const sets = (inputs.gene_sets as { name: string }[] | undefined) ?? []
   const restrict = inputs.marker_restrict as { label: string } | null | undefined

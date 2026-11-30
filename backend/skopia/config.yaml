@@ -287,6 +287,21 @@ figures:
     group_order: cnv_score          # cnv_score (quietest group first) | category
     vmax: null                      # symmetric colour limit; null = 99th percentile of |value|
     colormap: rdbu                  # rdbu|prgn|roma
+  # A Panels-tab figure saved as a spec (edited in the Panels tab, not the
+  # Figures form). panels must hold rows*cols entries, so a create sends them.
+  embedding_panels:
+    rows: 2                         # 1..3
+    cols: 2                         # 1..3
+    background: '#16213e'           # hex, figure background
+    point_size: 1.0
+    point_opacity: 0.85
+    show_grid: false
+    grid_color: '#888888'
+    grid_line_width: 0.5
+    grid_divisions: 8
+    panels: []                      # one colour spec per panel, row by row
+    overlay: []                     # highlight layers as specs (gene set, or cell indices)
+    scoring: null                   # the Display scoring settings drawn with; null = follow Display
 
 # ---------------------------------------------------------------------------
 # Cluster gene sets modal.

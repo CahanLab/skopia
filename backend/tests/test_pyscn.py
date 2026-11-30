@@ -581,6 +581,9 @@ def test_training_drops_underscore_genes_and_says_so(tmp_path):
     assert all('_' not in g for g in res['classifier']['genes'])
 
 
+# Training checks the package before the data, so without it this raises the
+# install hint instead.
+@needs_pyscn
 def test_training_refuses_when_every_gene_has_an_underscore(tmp_path):
     """The toy spatial dataset is exactly this case — genes named Mesen_1 etc."""
     ad = _adata(genes=[f'mod_{i}' for i in range(40)], n_cells=40)
@@ -741,6 +744,9 @@ def test_explicit_scale_override_reaches_training(tmp_path):
     assert res['preprocessing']['log1p'] is True
 
 
+# Training checks the package before the data, so without it this raises the
+# install hint instead.
+@needs_pyscn
 def test_training_refuses_a_z_scored_source(tmp_path):
     rng = np.random.default_rng(0)
     x = rng.normal(0, 1, (60, 200)).astype(np.float32)

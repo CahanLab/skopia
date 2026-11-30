@@ -2744,6 +2744,9 @@ class FigureUpdateRequest(BaseModel):
     title: str | None = None
     caption: str | None = None
     params: dict[str, Any] | None = None
+    # Only a Panels figure (embedding_panels) takes new inputs: a re-save
+    # after a crop shows other cells under the same id.
+    inputs: dict[str, Any] | None = None
 
 
 class FigureDataRequest(BaseModel):
@@ -2786,7 +2789,8 @@ def get_figure(figure_id: str, dataset: str | None = Query(None)):
 def update_figure(figure_id: str, request: FigureUpdateRequest, dataset: str | None = Query(None)):
     try:
         return get_adaptor(dataset).update_figure(
-            figure_id, title=request.title, caption=request.caption, params=request.params)
+            figure_id, title=request.title, caption=request.caption, params=request.params,
+            inputs=request.inputs)
     except KeyError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except ValueError as e:

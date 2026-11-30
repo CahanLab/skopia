@@ -1107,10 +1107,10 @@ REGISTRY: dict[str, ActionSpec] = {
     ),
     'figure_update': ActionSpec(
         label='Edit a figure', fidelity=SKOPIA, imports=SKOPIA_API,
-        code=lambda s: [f"{ADAPTOR}.update_figure(_skopia_fig({_lit(s.params.get('id'))})['id'], {_splat(s.params, ('title', 'caption', 'params'))})"],
+        code=lambda s: [f"{ADAPTOR}.update_figure(_skopia_fig({_lit(s.params.get('id'))})['id'], {_splat(s.params, ('title', 'caption', 'params', 'inputs'))})"],
         summary=lambda p, r: (
             f"Figure `{p.get('id')}` changed: "
-            + ', '.join(k for k in ('title', 'caption', 'params') if k in p) + '.'
+            + ', '.join(k for k in ('title', 'caption', 'params', 'inputs') if k in p) + '.'
         ),
     ),
     'figure_delete': ActionSpec(

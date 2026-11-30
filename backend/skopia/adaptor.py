@@ -7678,7 +7678,14 @@ class DataAdaptor:
     FIGURES_UNS_KEY = 'skopia_figures'
     FIGURES_SEQ_KEY = 'skopia_figures_seq'
     FIGURE_KINDS = ('enrichment_heatmap', 'enrichment_network', 'composition_barplot', 'expression_heatmap',
-                    'cnv_heatmap', 'expression_dotplot')
+                    'cnv_heatmap', 'expression_dotplot', 'embedding_panels')
+    # Kinds whose inputs a save may replace: a Panels figure re-saved after a
+    # crop shows other cells under the same id.
+    _MUTABLE_INPUT_KINDS = ('embedding_panels',)
+    _PANEL_COLOR_MODES = ('none', 'expression', 'metadata', 'bivariate', 'score')
+    # The Display settings a panel's colours depend on (frontend panelRequest).
+    _PANEL_SCORING_KEYS = ('expressionTransform', 'clipPercentile', 'geneSetScoringMethod', 'geneSetPerGeneNorm',
+                           'geneSetPerGeneClip', 'geneSetAggregation', 'layer')
     # A stored marker run as the row source: top N and the filters are params,
     # so they are tuned live and recorded, and never re-run the test.
     _MARKER_PARAM_KEYS = ('marker_top_n', 'marker_min_pct_in', 'marker_max_pct_out', 'marker_min_log2fc',
@@ -7703,6 +7710,8 @@ class DataAdaptor:
         'expression_dotplot': _MARKER_PARAM_KEYS + ('color_by', 'standard_scale', 'expression_cutoff', 'gene_ordering',
                                                     'group_ordering', 'swap_axes', 'colormap', 'vmax', 'dot_max',
                                                     'background'),
+        'embedding_panels': ('rows', 'cols', 'background', 'point_size', 'point_opacity', 'show_grid', 'grid_color',
+                             'grid_line_width', 'grid_divisions', 'panels', 'overlay', 'scoring'),
     }
 
     def _figure_store(self) -> dict[str, str]:
@@ -7806,6 +7815,21 @@ class DataAdaptor:
                     'marker_key': str(marker_key) if marker_key else None, 'marker_restrict': restrict,
                     'obs_column': obs_column, 'line_name': line_name, 'transform': transform,
                     'groups': groups, **self._figure_cell_inputs(inputs)}
+        if kind == 'embedding_panels':
+            emb = inputs.get('embedding')
+            if not emb or emb not in self.adata.obsm:
+                raise ValueError(f"inputs.embedding must name an .obsm embedding (got {emb!r})")
+            width = np.asarray(self.adata.obsm[emb]).shape[1]
+            dims = []
+            for f in ('dim_x', 'dim_y'):
+                d = inputs.get(f, 0 if f == 'dim_x' else 1)
+                if not isinstance(d, (int, np.integer)) or isinstance(d, bool) or not 0 <= int(d) < width:
+                    raise ValueError(f"inputs.{f} must be a dimension of {emb} (0..{width - 1}); got {d!r}")
+                dims.append(int(d))
+            # The cell count the indices are numbered against: a crop drawn
+            # after cells were removed would put values on the wrong cells.
+            return {'embedding': str(emb), 'dim_x': dims[0], 'dim_y': dims[1],
+                    **self._figure_cell_inputs(inputs), 'n_cells': int(self.n_cells)}
         if kind == 'cnv_heatmap':
             key = inputs.get('key')
             if not key or key not in self._cnv_store():
@@ -7816,6 +7840,90 @@ class DataAdaptor:
                 raise ValueError(f"inputs.obs_column '{obs_column}' is not an .obs column")
             return {'key': str(key), 'obs_column': obs_column, **self._figure_cell_inputs(inputs)}
         raise ValueError(f"Unknown figure kind '{kind}'; expected one of {', '.join(self.FIGURE_KINDS)}")
+
+    def _check_panels_params(self, params: dict[str, Any]) -> None:
+        """A Panels figure's params are the browser's own spec; check their
+        shape so a bad save is a 400 now, not a figure that will not open."""
+        def is_hex(v: Any) -> bool:
+            return isinstance(v, str) and bool(re.fullmatch(r'#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})', v))
+        for f in ('rows', 'cols'):
+            v = params.get(f)
+            if not isinstance(v, int) or isinstance(v, bool) or not 1 <= v <= 3:
+                raise ValueError(f'params.{f} must be 1, 2 or 3; got {v!r}')
+        panels = params.get('panels')
+        if not isinstance(panels, list) or len(panels) != params['rows'] * params['cols']:
+            raise ValueError(f"params.panels must hold rows × cols = {params['rows'] * params['cols']} panels")
+        for i, p in enumerate(panels):
+            if not isinstance(p, dict) or p.get('colorMode') not in self._PANEL_COLOR_MODES:
+                raise ValueError(f"params.panels[{i}].colorMode must be one of {', '.join(self._PANEL_COLOR_MODES)}")
+            if not isinstance(p.get('selectedGenes', []), list):
+                raise ValueError(f'params.panels[{i}].selectedGenes must be a list')
+            if p.get('background') is not None and not is_hex(p['background']):
+                raise ValueError(f'params.panels[{i}].background must be a hex colour')
+        for f in ('background', 'grid_color'):
+            if f in params and not is_hex(params[f]):
+                raise ValueError(f'params.{f} must be a hex colour; got {params[f]!r}')
+        overlay = params.get('overlay') or []
+        if not isinstance(overlay, list):
+            raise ValueError('params.overlay must be a list of highlight layers')
+        for i, l in enumerate(overlay):
+            kind = l.get('kind') if isinstance(l, dict) else None
+            if kind == 'geneset':
+                if not isinstance(l.get('genes'), list) or not l['genes']:
+                    raise ValueError(f'params.overlay[{i}].genes must be a non-empty list')
+            elif kind == 'cellset':
+                idx = l.get('cell_indices')
+                if not isinstance(idx, list) or not all(isinstance(j, int) and not isinstance(j, bool) for j in idx):
+                    raise ValueError(f'params.overlay[{i}].cell_indices must be a list of cell indices')
+            else:
+                raise ValueError(f"params.overlay[{i}].kind must be 'geneset' or 'cellset'")
+            if not is_hex(l.get('color')):
+                raise ValueError(f'params.overlay[{i}].color must be a hex colour')
+        scoring = params.get('scoring')
+        if scoring is not None:
+            missing = [k for k in self._PANEL_SCORING_KEYS if not isinstance(scoring, dict) or k not in scoring]
+            if missing:
+                raise ValueError(f"params.scoring must give {', '.join(missing)}")
+
+    @staticmethod
+    def _loggable_params(kind: str, params: dict[str, Any]) -> dict[str, Any]:
+        """Params as they go into the record: a cell-set overlay layer past the
+        record's selection cap is replaced by its size, as cell inputs are."""
+        if kind != 'embedding_panels' or not params.get('overlay'):
+            return params
+        overlay = []
+        for l in params['overlay']:
+            idx = l.get('cell_indices') if isinstance(l, dict) else None
+            if idx is not None and len(idx) > SELECTION_CAP:
+                l = {k: v for k, v in l.items() if k != 'cell_indices'} | {
+                    'n_cell_indices': len(idx), 'cell_indices_omitted': True}
+            overlay.append(l)
+        return {**params, 'overlay': overlay}
+
+    @staticmethod
+    def _panels_replayable(params: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Drop cell-set overlay layers whose indices the record step left out
+        (past `SELECTION_CAP`): a replay of the exported code cannot rebuild
+        them, and a layer without its cells is no layer."""
+        if not params or not isinstance(params.get('overlay'), list):
+            return params
+        kept = [l for l in params['overlay'] if not (isinstance(l, dict) and l.get('cell_indices_omitted'))]
+        return params if len(kept) == len(params['overlay']) else {**params, 'overlay': kept}
+
+    @staticmethod
+    def _panels_hold_indices(inputs: dict[str, Any], params: dict[str, Any]) -> bool:
+        """Whether a Panels record names cells by index anywhere (a crop, or
+        a cell-set overlay layer): those are numbered against `n_cells`."""
+        return inputs.get('cell_indices') is not None or any(
+            isinstance(l, dict) and l.get('kind') == 'cellset' for l in params.get('overlay') or [])
+
+    def _check_panels_cell_count(self, claimed: Any, inputs: dict[str, Any], params: dict[str, Any]) -> None:
+        """Refuse index lists numbered against another cell count (a copy of
+        a record saved before cells were removed): stamping today's count on
+        them would draw values on the wrong cells."""
+        if claimed is not None and claimed != self.n_cells and self._panels_hold_indices(inputs, params):
+            raise ValueError(f"This figure's cells were picked when the dataset had {claimed} cells and it now has "
+                             f"{self.n_cells}; the saved cells cannot be found again")
 
     def _figure_cell_inputs(self, inputs: dict[str, Any]) -> dict[str, Any]:
         """Which cells a figure counts: a named subset (validated now, resolved
@@ -8059,6 +8167,8 @@ class DataAdaptor:
             parts += [s['name'] for s in inputs['gene_sets'][:3]]
             by = f" by {inputs['obs_column']}" if kind == 'expression_dotplot' else ''
             return f"{what}: {', '.join(parts)}{by}"
+        if kind == 'embedding_panels':
+            return f"Panels: {inputs['embedding']}"
         if kind == 'cnv_heatmap':
             by = f" by {inputs['obs_column']}" if inputs.get('obs_column') else ''
             return f"CNV heatmap: {inputs['key']}{by}"
@@ -8082,6 +8192,8 @@ class DataAdaptor:
         if kind not in self.FIGURE_KINDS:
             raise ValueError(f"Unknown figure kind '{kind}'; expected one of {', '.join(self.FIGURE_KINDS)}")
         clean_inputs = self._validate_figure_inputs(kind, inputs)
+        if kind == 'embedding_panels':
+            params = self._panels_replayable(params)
         merged = self._figure_defaults(kind)
         if kind in ('enrichment_heatmap', 'enrichment_network') and not (params or {}).get('value'):
             # ORA results have no NES; a signed −log10 padj is the honest default
@@ -8106,6 +8218,9 @@ class DataAdaptor:
             self._check_cnv_params(merged)
         if kind == 'enrichment_heatmap':
             self._check_enrichment_order_params(merged)
+        if kind == 'embedding_panels':
+            self._check_panels_params(merged)
+            self._check_panels_cell_count(inputs.get('n_cells'), clean_inputs, merged)
         now = datetime.now(timezone.utc).isoformat(timespec='seconds')
         store = self._enrichment_store()
         input_ids = {}
@@ -8125,7 +8240,8 @@ class DataAdaptor:
         }
         self._put_figure(record)
         self._log_action('figure_create', {'kind': kind, 'title': record['title'], 'caption': record['caption'],
-                                           'inputs': self._loggable_inputs(clean_inputs), 'params': merged},
+                                           'inputs': self._loggable_inputs(clean_inputs),
+                                           'params': self._loggable_params(kind, merged)},
                          {'id': record['id']})
         record['provenance']['created_step'] = self.analysis_record.steps[-1].index
         self._put_figure(record)
@@ -8176,10 +8292,20 @@ class DataAdaptor:
         return json.loads(store[figure_id])
 
     def update_figure(self, figure_id: str, *, title: str | None = None, caption: str | None = None,
-                      params: dict[str, Any] | None = None) -> dict[str, Any]:
+                      params: dict[str, Any] | None = None,
+                      inputs: dict[str, Any] | None = None) -> dict[str, Any]:
         from datetime import datetime, timezone  # noqa: PLC0415
         record = self.get_figure(figure_id)
+        if record['kind'] == 'embedding_panels':
+            params = self._panels_replayable(params)
         changes: dict[str, Any] = {'id': figure_id}
+        if inputs is not None:
+            if record['kind'] not in self._MUTABLE_INPUT_KINDS:
+                raise ValueError(f"A {record['kind']} figure's inputs are fixed; make a new figure instead")
+            clean = self._validate_figure_inputs(record['kind'], inputs)
+            if clean != record['inputs']:
+                record['inputs'] = clean
+                changes['inputs'] = self._loggable_inputs(clean)
         if title is not None and title != record['title']:
             record['title'] = title
             changes['title'] = title
@@ -8203,8 +8329,12 @@ class DataAdaptor:
                     self._check_cnv_params(merged)
                 if record['kind'] == 'enrichment_heatmap':
                     self._check_enrichment_order_params(merged)
+                if record['kind'] == 'embedding_panels':
+                    self._check_panels_params(merged)
                 record['params'].update(delta)
-                changes['params'] = delta
+                changes['params'] = self._loggable_params(record['kind'], delta)
+        if record['kind'] == 'embedding_panels' and inputs is not None:
+            self._check_panels_cell_count(inputs.get('n_cells'), record['inputs'], record['params'])
         if len(changes) > 1:
             record['updated_at'] = datetime.now(timezone.utc).isoformat(timespec='seconds')
             self._put_figure(record)
@@ -8270,6 +8400,55 @@ class DataAdaptor:
         except (ValueError, KeyError):
             members = None
         return cols, labels, members, notes
+
+    def _panels_figure_summary(self, record: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
+        """What a saved Panels figure shows, for the Figures tab, and whether it
+        can still be drawn as saved. The browser draws it (in the Panels tab)."""
+        inp = record['inputs']
+        emb = inp['embedding']
+        if emb not in self.adata.obsm:
+            raise FigureInputMissing(f"Embedding '{emb}' no longer exists; the figure cannot be drawn")
+        width = np.asarray(self.adata.obsm[emb]).shape[1]
+        if max(inp['dim_x'], inp['dim_y']) >= width:
+            raise FigureInputMissing(f"Embedding '{emb}' no longer has dimension "
+                                     f"{max(inp['dim_x'], inp['dim_y'])}; the figure cannot be drawn")
+        cells = inp.get('cell_indices')
+        if self._panels_hold_indices(inp, params) and inp.get('n_cells') != self.n_cells:
+            raise FigureInputMissing(
+                f"The figure's cells were picked when the dataset had {inp.get('n_cells')} cells and it now has "
+                f"{self.n_cells}; the saved cells cannot be found again")
+        if cells is None:
+            coords = np.asarray(self.adata.obsm[emb])[:, [inp['dim_x'], inp['dim_y']]]
+            n = int(np.isfinite(coords).all(axis=1).sum())
+        else:
+            n = len(cells)
+        genes = set(map(str, self.adata.var_names))
+        notes: list[str] = []
+        panels = []
+        for p in params.get('panels') or []:
+            mode = p.get('colorMode')
+            source = ''
+            if mode == 'metadata' and p.get('selectedColorColumn'):
+                source = p['selectedColorColumn']
+                if source not in self.adata.obs.columns:
+                    notes.append(f"column '{source}' no longer exists")
+            elif mode == 'score' and p.get('scoreSource'):
+                s = p['scoreSource']
+                source = f"{s.get('obsm')}: {s.get('column')}"
+                if s.get('obsm') not in self.adata.obsm:
+                    notes.append(f"score matrix '{s.get('obsm')}' no longer exists")
+            elif mode in ('expression', 'bivariate'):
+                gs = (list(p.get('selectedGenes') or []) if mode == 'expression'
+                      else list(p.get('bivariateGenes1') or []) + list(p.get('bivariateGenes2') or []))
+                source = p.get('selectedGeneSetName') or ', '.join(gs)
+                gone = [g for g in gs if g not in genes]
+                if gone:
+                    notes.append(f"gene{'s' if len(gone) > 1 else ''} {', '.join(gone)} not in the dataset")
+            panels.append({'title': p.get('title') or '', 'color_mode': mode, 'source': source})
+        return {'embedding': emb, 'dim_x': inp['dim_x'], 'dim_y': inp['dim_y'], 'n_cells': n,
+                'rows': params['rows'], 'cols': params['cols'], 'panels': panels,
+                'n_overlay': len(params.get('overlay') or []), 'scoring': params.get('scoring'),
+                'note': '; '.join(dict.fromkeys(notes)) or None}
 
     def figure_data(self, figure_id: str, params_override: dict[str, Any] | None = None) -> dict[str, Any]:
         """The plotted table/graph for a figure, from its stored inputs and params.
@@ -8346,6 +8525,8 @@ class DataAdaptor:
             out['figure_id'] = figure_id
             out['kind'] = kind
             return out
+        if kind == 'embedding_panels':
+            return self._panels_figure_summary(record, params) | {'figure_id': figure_id, 'kind': kind}
         if kind == 'cnv_heatmap':
             from skopia import cnv as cnv_mod  # noqa: PLC0415
             inp = record['inputs']

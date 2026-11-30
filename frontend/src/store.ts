@@ -14,6 +14,7 @@ import type { Workspace } from './lib/workspaceLayout'
 import type { CellSubsetInfo } from './lib/cellSubsets'
 import type { EnrichmentSource } from './lib/enrichment'
 import type { FigureSummary } from './lib/figures'
+import type { ScoringSnapshot } from './lib/panelsFigureRecord'
 import { autoPanelTitle, figureDatasetKey, panelRouteTarget, type HighlightTarget, type PanelColorMode, type PanelColorSpec } from './lib/figurePanels'
 
 export interface Schema {
@@ -82,6 +83,9 @@ export type HighlightSource =
       thresholdMode: HighlightThresholdMode
       lo: number
       hi: number                    // only used for 'between'
+      // The Display scoring the values were computed with: a saved figure
+      // rescores the layer with it, so its cutoffs keep their meaning.
+      scoring?: ScoringSnapshot
     }
   | {
       kind: 'cellset'
@@ -485,6 +489,16 @@ export interface Figure {
   sharedZoom: number | null
   sharedTargetX: number | null
   sharedTargetY: number | null
+  // Saving (lib/panelsFigureRecord): the Figures-tab record this figure was
+  // saved as or opened from, and the signature of what that save wrote, so
+  // a differing signature means unsaved changes.
+  savedId: string | null
+  savedSignature: string | null
+  // The cells are every cell with coordinates (saved as null), not a crop.
+  allCells: boolean
+  // The Display scoring settings the panels use; null follows the dataset's
+  // Display, as a new figure does. An opened figure carries the saved ones.
+  scoring: ScoringSnapshot | null
 }
 
 // Layout mode for scatter view
@@ -1364,7 +1378,11 @@ interface AppState {
   setFigurePanelTitle: (panelId: string, title: string) => void
   setActiveFigurePanel: (panelId: string | null) => void
   /** Show other cells (a selection, or all of them again); keeps the panels. */
-  cropFigure: (cellIndices: number[], coordinates: [number, number][]) => void
+  cropFigure: (cellIndices: number[], coordinates: [number, number][], allCells?: boolean) => void
+  /** A save went through: the record id and the signature of what it wrote. */
+  markFigureSaved: (savedId: string, signature: string) => void
+  /** Make a figure built from a saved record (lib/panelsFigureRecord) the active one. */
+  openFigure: (figure: Figure) => void
   copyEmbeddingHighlightsToFigure: () => void
   closeFigure: () => void
 
@@ -1432,7 +1450,7 @@ interface AppState {
   applyWorkspace: (w: Workspace) => void
 }
 
-function newFigurePanel(i: number, prefs: DisplayPreferences): FigurePanel {
+export function newFigurePanel(i: number, prefs: DisplayPreferences): FigurePanel {
   return {
     id: `panel_${Date.now().toString(36)}_${i}`,
     title: '',
@@ -3103,6 +3121,10 @@ export const useStore = create<AppState>((set, get) => {
           sharedZoom: null,
           sharedTargetX: null,
           sharedTargetY: null,
+          savedId: null,
+          savedSignature: null,
+          allCells: true,
+          scoring: null,
         },
       })
     },
@@ -3157,12 +3179,13 @@ export const useStore = create<AppState>((set, get) => {
     setActiveFigurePanel: (panelId) =>
       set((state) => (state.activeFigure ? { activeFigure: { ...state.activeFigure, activePanelId: panelId } } : {})),
 
-    cropFigure: (cellIndices, coordinates) =>
+    cropFigure: (cellIndices, coordinates, allCells = false) =>
       set((state) => {
         if (!state.activeFigure) return {}
         return {
           activeFigure: {
             ...state.activeFigure,
+            allCells,
             cellIndices: [...cellIndices],
             coordinates: coordinates.map((c) => [c[0], c[1]] as [number, number]),
             sharedZoom: null,
@@ -3171,6 +3194,13 @@ export const useStore = create<AppState>((set, get) => {
           },
         }
       }),
+
+    markFigureSaved: (savedId, signature) =>
+      set((state) => (state.activeFigure
+        ? { activeFigure: { ...state.activeFigure, savedId, savedSignature: signature } }
+        : {})),
+
+    openFigure: (figure) => set({ activeFigure: figure }),
 
     copyEmbeddingHighlightsToFigure: () =>
       set((state) => {

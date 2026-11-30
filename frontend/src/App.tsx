@@ -4,6 +4,7 @@ import { mergeHydratedCategories } from './lib/geneSetHydration'
 import { meanOf, convexHull, type ShapeAffine } from './utils/shapeTransform'
 import { useSchema, useEmbedding, useColorBy, useDataActions, exportAnnotations, useExpressionTransformEffect, useBivariateTransformEffect, useHighlightSync, useSpatialScale, useSlotEmbedding, useSecondEmbedding, appendDataset, fetchGeneMask, fetchLines, syncLinesToBackend, fetchTextAnnotations, syncTextAnnotationsToBackend, refreshCellSubsets } from './hooks/useData'
 import { pickSecondEmbedding } from './lib/pickSecondEmbedding'
+import { figureHasUnsavedChanges } from './lib/panelsFigureRecord'
 import EmbeddingPlot from './components/EmbeddingPlot'
 import DatasetPane from './components/DatasetPane'
 import { FloatingPanel, CategoryLegend, ContinuousLegend, ExpressionLegend, BivariateLegend } from './components/PlotLegends'
@@ -426,6 +427,7 @@ function DimensionPicker() {
   useEffect(() => {
     if (ncols <= 2 && viewMode === '3d') setViewMode('2d')
   }, [ncols, viewMode, setViewMode])
+
   if (!selectedEmbedding || !schema) return null
   if (ncols <= 2) return null
   const cur = embeddingDims[selectedEmbedding] ?? { x: 0, y: 1 }
@@ -482,7 +484,28 @@ function DimensionPicker() {
   )
 }
 
+function useUnsavedFigureGuard() {
+  // A Panels figure lives in the browser until saved: leaving the page with
+  // unsaved changes asks first. Read at unload time, so nothing recomputes
+  // on every edit.
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      const st = useStore.getState()
+      const fig = st.activeFigure
+      if (!fig) return
+      const ds = st.datasets[fig.slot]
+      if (!figureHasUnsavedChanges(fig, ds?.displayPreferences ?? st.displayPreferences, ds?.displayLayer ?? 'X')) return
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [])
+}
+
 export default function App() {
+  // Always mounted, so the guard holds on every tab and layout.
+  useUnsavedFigureGuard()
   const {
     isLoading,
     error,

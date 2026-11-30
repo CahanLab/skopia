@@ -8,6 +8,7 @@ import { categoryCentroids, panelRequest } from '../lib/figurePanels'
 import { layoutLabels } from '../lib/labelLayout'
 import { viewTransform } from '../lib/textAnnotations'
 import { figureInk, labelLeaderStroke } from '../lib/figures'
+import { effectiveScoring } from '../lib/panelsFigureRecord'
 import { boundsOf, fitView, zoomLimits } from '../lib/viewFit'
 import { getColorFromScale, getBivariateColor, resolveCategoryPalette, hexToRgb } from '../lib/cellColors'
 import TextAnnotationOverlay from './TextAnnotationOverlay'
@@ -101,8 +102,11 @@ export default function FigurePanel({ figure, panel, staticView = false, isActiv
   const highlightLayers = figure.overlayLayers
   // Display settings of the dataset the figure was made on, so a panel keeps
   // computing its colours there when another dataset is active.
-  const prefs = useStore((s) => s.datasets[figure.slot]?.displayPreferences ?? s.displayPreferences)
-  const displayLayer = useStore((s) => s.datasets[figure.slot]?.displayLayer ?? 'X')
+  const livePrefs = useStore((s) => s.datasets[figure.slot]?.displayPreferences ?? s.displayPreferences)
+  const liveLayer = useStore((s) => s.datasets[figure.slot]?.displayLayer ?? 'X')
+  // An opened saved figure scores with the settings saved with it.
+  const { prefs, layer: displayLayer } = useMemo(
+    () => effectiveScoring(figure, livePrefs, liveLayer), [figure.scoring, livePrefs, liveLayer])
   // Bumped when .obs values change under the same column name (a label
   // rename or merge goes through refreshColorByColumn, a re-run through
   // refreshObsSummaries), which a metadata panel's URL alone cannot see.
