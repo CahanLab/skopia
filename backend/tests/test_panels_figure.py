@@ -199,3 +199,47 @@ def test_update_route_takes_inputs(monkeypatch):
     a.adata = a.adata[:30].copy()   # cells removed under the crop
     r = c.post(f'/api/figures/{fid}/data', json={})
     assert r.status_code == 409
+
+
+def _cellset(cells):
+    return {'kind': 'cellset', 'label': 'sel', 'color': '#ff0000', 'intensity': 1, 'size': 1, 'cell_indices': cells}
+
+
+def test_an_all_cells_figure_with_a_cell_overlay_refuses_after_cells_change():
+    # The overlay's indices are numbered against the cell count too.
+    a = _adaptor()
+    f = a.create_figure('embedding_panels', inputs=_inputs(), params=_params(overlay=[_cellset([0, 1, 30])]))
+    a.adata = a.adata[10:].copy()
+    with pytest.raises(FigureInputMissing, match='40 cells'):
+        a.figure_data(f['id'])
+
+
+def test_a_copy_carrying_a_stale_cell_count_is_refused():
+    # Duplicate posts the record's inputs, n_cells included: indices numbered
+    # against 40 cells must not be re-stamped as valid for 30.
+    a = _adaptor()
+    rec = a.create_figure('embedding_panels', inputs=_inputs(cell_indices=[0, 1, 2]), params=_params())
+    a.adata = a.adata[:30].copy()
+    with pytest.raises(ValueError, match='40 cells'):
+        a.create_figure('embedding_panels', inputs=rec['inputs'], params=rec['params'])
+    over = a.create_figure('embedding_panels', inputs=_inputs(), params=_params())
+    with pytest.raises(ValueError, match='40 cells'):
+        a.create_figure('embedding_panels', inputs={**_inputs(), 'n_cells': 40},
+                        params=_params(overlay=[_cellset([1])]))
+    # no index list: nothing to misplace, so a stale count is fine
+    assert a.create_figure('embedding_panels', inputs={**over['inputs'], 'n_cells': 40}, params=_params())['inputs']['n_cells'] == 30
+
+
+def test_replaying_a_capped_cell_overlay_drops_it_rather_than_failing(monkeypatch):
+    from skopia import codegen
+    import skopia.adaptor as mod
+    monkeypatch.setattr(mod, 'SELECTION_CAP', 3)
+    a = _adaptor()
+    a.create_figure('embedding_panels', inputs=_inputs(), params=_params(overlay=[_cellset([0, 1, 2, 3, 4]), _cellset([5])]))
+    steps = [s for s in a.analysis_record.steps if s.action == 'figure_create']
+    b = _adaptor()
+    ns = {'xa': b, 'adata': b.adata}
+    exec('\n'.join(codegen.notebook_preamble()), ns)
+    for line in codegen.translate(steps[0]).code:
+        exec(line, ns)
+    assert b.get_figure('fig_1')['params']['overlay'] == [_cellset([5])]

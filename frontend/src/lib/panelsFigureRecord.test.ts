@@ -65,9 +65,17 @@ describe('figureToRecord', () => {
   it('saves overlay layers as specs: genes and cutoffs, or cell indices', () => {
     const p = figureToRecord(figure({ overlayLayers: [geneLayer, cellLayer] }), LIVE).params
     expect(p.overlay).toEqual([
-      { kind: 'geneset', label: 'heart', genes: ['Myl7'], color: '#ff0000', intensity: 0.8, size: 1.5, thresholdMode: 'above', lo: 1, hi: 3 },
+      { kind: 'geneset', label: 'heart', genes: ['Myl7'], color: '#ff0000', intensity: 0.8, size: 1.5, thresholdMode: 'above', lo: 1, hi: 3, scoring: LIVE },
       { kind: 'cellset', label: 'sel', color: '#00ff00', intensity: 1, size: 1, cell_indices: [1, 3] },
     ])
+  })
+
+  it('saves a gene-set layer with the scoring its values came from, else the figure\'s', () => {
+    const own: ScoringSnapshot = { ...LIVE, expressionTransform: 'none' }
+    const tagged: HighlightLayer = { ...geneLayer, source: { ...(geneLayer.source as Extract<HighlightLayer['source'], { kind: 'geneset' }>), scoring: own } }
+    const [a, b] = figureToRecord(figure({ overlayLayers: [tagged, geneLayer] }), LIVE).params.overlay
+    expect(a).toMatchObject({ kind: 'geneset', scoring: own })
+    expect(b).toMatchObject({ kind: 'geneset', scoring: LIVE })
   })
 
   it('uses the figure title when there is one', () => {
@@ -130,6 +138,12 @@ describe('buildFigureFromRecord', () => {
     expect(f.overlayLayers).toHaveLength(1)
     expect(Array.from((f.overlayLayers[0].source as { mask: Uint8Array }).mask)).toEqual([0, 1, 0, 1])
     expect(f.savedSignature).toBe(figureSignature(f, LIVE))
+  })
+
+  it('reopens an untitled figure untitled', () => {
+    const f = buildFigureFromRecord({ ...record(), title: 'Panels: X_umap' }, ctx)
+    expect(f.title).toBe('')
+    expect(figureHasUnsavedChanges(f, {} as DisplayPreferences, 'X')).toBe(false)
   })
 
   it('keeps a crop as its indices', () => {

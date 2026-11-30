@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { useStore, Schema } from '../store'
 import { addGeneSetHighlightLayer, colorByColumn, openPanelsFigure, savePanelsFigure, showEmbeddingColoredBy } from './useData'
-import { figureToRecord, scoringSnapshot } from '../lib/panelsFigureRecord'
+import { figureHasUnsavedChanges, figureToRecord, scoringSnapshot } from '../lib/panelsFigureRecord'
 
 // While Panels shows a figure of the active dataset, the panes colour its
 // active panel instead of the Embedding (lib/figurePanels.panelRouteTarget).
@@ -221,6 +221,49 @@ describe('opening a saved Panels figure', () => {
     const score = calls.find((c) => c.url.startsWith('/api/expression/multi'))!
     expect(score.body).toMatchObject({ genes: ['Myl7'], transform: 'log1p' })
     expect(calls.find((c) => c.url.startsWith('/api/embedding/'))!.url).toContain('dim_x=0&dim_y=1')
+  })
+
+  it('rescores a gene-set layer with the scoring it was saved with, and a record without scoring with Display', async () => {
+    const record = storedRecord()
+    const g = record.params.overlay.find((o) => o.kind === 'geneset')!
+    ;(g as { scoring?: unknown }).scoring = { ...record.params.scoring, expressionTransform: 'none' }
+    let calls = stubOpenApi(record)
+    await openPanelsFigure('fig_4')
+    expect(calls.find((c) => c.url.startsWith('/api/expression/multi'))!.body).toMatchObject({ transform: 'none' })
+    const layer = useStore.getState().activeFigure!.overlayLayers[0]
+    expect((layer.source as { scoring?: { expressionTransform: string } }).scoring?.expressionTransform).toBe('none')
+
+    const bare = storedRecord()
+    ;(bare.params as { scoring: unknown }).scoring = null
+    delete (bare.params.overlay.find((o) => o.kind === 'geneset') as { scoring?: unknown }).scoring
+    calls = stubOpenApi(bare)
+    await openPanelsFigure('fig_4')
+    const live = useStore.getState().displayPreferences.expressionTransform
+    expect(calls.find((c) => c.url.startsWith('/api/expression/multi'))!.body).toMatchObject({ transform: live })
+    const st = useStore.getState()
+    expect(figureHasUnsavedChanges(st.activeFigure!, st.displayPreferences, 'X')).toBe(false)
+  })
+
+  it('shows a figure whose overlay layer could not be rescored as unsaved', async () => {
+    const record = storedRecord()
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const json = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status, headers: { 'Content-Type': 'application/json' } })
+      if (url.startsWith('/api/figures/')) return json(record)
+      if (url.startsWith('/api/embedding/')) return json({ name: 'X_umap', coordinates: [[0, 0], [5, 5], [2, 2]], dim_x: 0, dim_y: 1 })
+      return json({ detail: 'no such gene' }, 400)
+    }))
+    const notes = await openPanelsFigure('fig_4')
+    expect(notes[0]).toMatch(/heart/)
+    const st = useStore.getState()
+    expect(st.activeFigure!.overlayLayers).toHaveLength(0)
+    expect(figureHasUnsavedChanges(st.activeFigure!, st.displayPreferences, 'X')).toBe(true)
+  })
+
+  it('refuses an all-cells figure whose cell-set overlay was numbered against another cell count', async () => {
+    const record = storedRecord({ n_cells: 4000 })
+    record.params.overlay.push({ kind: 'cellset', label: 'sel', color: '#00ff00', intensity: 1, size: 1, cell_indices: [1] })
+    stubOpenApi(record)
+    await expect(openPanelsFigure('fig_4')).rejects.toThrow(/4000 cells/)
   })
 
   it('refuses a crop whose dataset has a different cell count now', async () => {

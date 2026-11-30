@@ -83,6 +83,9 @@ export type HighlightSource =
       thresholdMode: HighlightThresholdMode
       lo: number
       hi: number                    // only used for 'between'
+      // The Display scoring the values were computed with: a saved figure
+      // rescores the layer with it, so its cutoffs keep their meaning.
+      scoring?: ScoringSnapshot
     }
   | {
       kind: 'cellset'

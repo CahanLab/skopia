@@ -21,7 +21,7 @@ export interface ScoringSnapshot {
 }
 
 export type OverlaySpec =
-  | { kind: 'geneset'; label: string; genes: string[]; color: string; intensity: number; size: number; thresholdMode: HighlightThresholdMode; lo: number; hi: number }
+  | { kind: 'geneset'; label: string; genes: string[]; color: string; intensity: number; size: number; thresholdMode: HighlightThresholdMode; lo: number; hi: number; scoring?: ScoringSnapshot }
   | { kind: 'cellset'; label: string; color: string; intensity: number; size: number; cell_indices: number[] }
 
 export type PanelSpec = Omit<FigurePanel, 'id'>
@@ -77,11 +77,12 @@ export function effectiveScoring(fig: Pick<Figure, 'scoring'>, prefs: DisplayPre
   return { prefs: { ...prefs, ...rest }, layer: own }
 }
 
-function overlaySpec(l: HighlightLayer): OverlaySpec {
+function overlaySpec(l: HighlightLayer, scoring: ScoringSnapshot): OverlaySpec {
   const base = { label: l.source.label, color: l.color, intensity: l.intensity, size: l.size ?? 1 }
   if (l.source.kind === 'geneset') {
+    // Cutoffs only mean something on the scale the values were scored on.
     const s = l.source
-    return { kind: 'geneset', ...base, genes: [...s.genes], thresholdMode: s.thresholdMode, lo: s.lo, hi: s.hi }
+    return { kind: 'geneset', ...base, genes: [...s.genes], thresholdMode: s.thresholdMode, lo: s.lo, hi: s.hi, scoring: s.scoring ?? scoring }
   }
   const cells: number[] = []
   const mask = l.source.mask
@@ -90,6 +91,7 @@ function overlaySpec(l: HighlightLayer): OverlaySpec {
 }
 
 export function figureToRecord(fig: Figure, live: ScoringSnapshot): { title: string; inputs: PanelsInputs; params: PanelsParams } {
+  const scoring = fig.scoring ?? live
   return {
     title: fig.title.trim() || `Panels: ${fig.embeddingName}`,
     inputs: {
@@ -109,8 +111,8 @@ export function figureToRecord(fig: Figure, live: ScoringSnapshot): { title: str
       grid_line_width: fig.gridLineWidth,
       grid_divisions: fig.gridDivisions,
       panels: fig.panels.map(({ id: _id, ...spec }) => spec),
-      overlay: fig.overlayLayers.map(overlaySpec),
-      scoring: fig.scoring ?? live,
+      overlay: fig.overlayLayers.map((l) => overlaySpec(l, scoring)),
+      scoring,
     },
   }
 }
@@ -192,7 +194,9 @@ export function buildFigureFromRecord(record: PanelsRecord, ctx: BuildContext): 
     panels,
     rows: p.rows,
     cols: p.cols,
-    title: record.title,
+    // An untitled figure is saved under the default title (the Figures list
+    // needs a name); it comes back untitled rather than with that drawn on it.
+    title: record.title === `Panels: ${record.inputs.embedding}` ? '' : record.title,
     background: p.background,
     pointSize: p.point_size,
     pointOpacity: p.point_opacity,

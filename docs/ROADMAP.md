@@ -56,3 +56,8 @@ existing diffexp / marker-gene plumbing.
   cell indices and refuses to open once cells are removed; storing
   `obs_names` instead would let it reopen on the cells that remain (about
   1 MB of JSON in `uns` for a 42k-cell crop). Saving shipped 2026-11-30.
+- **A saved figure's id can be reused.** Figure ids come from a counter in
+  `uns`; reloading the `.h5ad` from before a save can hand the same id to a
+  new figure, and a Panels *Save* holding the old id then updates that one
+  (refused if it is another kind). Checking the record's kind and title
+  before an update would catch it.

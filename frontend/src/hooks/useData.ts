@@ -687,6 +687,7 @@ export async function addGeneSetHighlightLayer(
         thresholdMode: mode,
         lo,
         hi,
+        scoring: scoringSnapshot(prefs, scored.layer ?? 'X'),
       },
     }
     useStore.getState().addHighlightLayer(newLayer, target)
@@ -2474,26 +2475,30 @@ export async function openPanelsFigure(id: string, slot?: DatasetSlot): Promise<
   const schema = st.datasets[s]?.schema
   if (!schema) throw new Error('No dataset is loaded in that slot')
   const inp = record.inputs
-  if (inp.cell_indices !== null && inp.n_cells !== schema.n_cells) {
+  // A crop and a cell-set overlay are both indices numbered against n_cells.
+  const indexed = inp.cell_indices !== null || overlaySpecs(record.params).some((o) => o.kind === 'cellset')
+  if (indexed && inp.n_cells !== schema.n_cells) {
     throw new Error(`This figure's cells were picked when the dataset had ${inp.n_cells} cells and it now has ${schema.n_cells}; the saved cells cannot be found again`)
   }
   const emb = await fetchJson<EmbeddingData>(appendDataset(
     `${API_BASE}/embedding/${encodeURIComponent(inp.embedding)}?dim_x=${inp.dim_x}&dim_y=${inp.dim_y}`, s))
-  const scoring = record.params.scoring
+  // A record made without a snapshot (through the API) scores as Display does now.
+  const scoring = record.params.scoring ?? liveScoringFor(s)
   const notes: string[] = []
   const geneLayers: (HighlightLayer | null)[] = []
   for (const spec of overlaySpecs(record.params)) {
     if (spec.kind !== 'geneset') continue
+    const sc = spec.scoring ?? scoring
     try {
       const body: Record<string, unknown> = {
         genes: spec.genes,
-        transform: scoring.expressionTransform,
-        per_gene_norm: scoring.geneSetPerGeneNorm,
-        per_gene_clip: scoring.geneSetPerGeneClip,
-        aggregation: scoring.geneSetAggregation,
-        clip_percentile: scoring.clipPercentile,
+        transform: sc.expressionTransform,
+        per_gene_norm: sc.geneSetPerGeneNorm,
+        per_gene_clip: sc.geneSetPerGeneClip,
+        aggregation: sc.geneSetAggregation,
+        clip_percentile: sc.clipPercentile,
       }
-      if (scoring.layer && scoring.layer !== 'X') body.layer = scoring.layer
+      if (sc.layer && sc.layer !== 'X') body.layer = sc.layer
       const data = await fetchJson<ExpressionData>(appendDataset(`${API_BASE}/expression/multi`, s), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
       })
@@ -2502,7 +2507,7 @@ export async function openPanelsFigure(id: string, slot?: DatasetSlot): Promise<
       geneLayers.push({
         id: nextHighlightId(), color: spec.color, intensity: spec.intensity, size: spec.size,
         source: { kind: 'geneset', label: spec.label, genes: spec.genes, values: data.values, min: data.min, max: data.max,
-          thresholdMode: spec.thresholdMode, lo: spec.lo, hi: spec.hi },
+          thresholdMode: spec.thresholdMode, lo: spec.lo, hi: spec.hi, scoring: sc },
       })
     } catch (e) {
       geneLayers.push(null)
@@ -2510,7 +2515,7 @@ export async function openPanelsFigure(id: string, slot?: DatasetSlot): Promise<
     }
   }
   const prefs = st.datasets[s]?.displayPreferences ?? st.displayPreferences
-  const fig = buildFigureFromRecord(record, {
+  const fig = buildFigureFromRecord({ ...record, params: { ...record.params, scoring } }, {
     coordinates: emb.coordinates,
     nCells: schema.n_cells,
     slot: s,
@@ -2519,6 +2524,8 @@ export async function openPanelsFigure(id: string, slot?: DatasetSlot): Promise<
     geneLayers,
   })
   if (fig.cellIndices.length === 0) throw new Error(`None of the figure's cells have coordinates on ${inp.embedding}`)
+  // A layer left out is a difference from the record: a save would drop it.
+  if (geneLayers.includes(null)) fig.savedSignature = null
   useStore.getState().openFigure(fig)
   useStore.getState().setCenterPanelView('figure')
   return notes

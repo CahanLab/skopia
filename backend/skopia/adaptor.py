@@ -7900,6 +7900,31 @@ class DataAdaptor:
             overlay.append(l)
         return {**params, 'overlay': overlay}
 
+    @staticmethod
+    def _panels_replayable(params: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Drop cell-set overlay layers whose indices the record step left out
+        (past `SELECTION_CAP`): a replay of the exported code cannot rebuild
+        them, and a layer without its cells is no layer."""
+        if not params or not isinstance(params.get('overlay'), list):
+            return params
+        kept = [l for l in params['overlay'] if not (isinstance(l, dict) and l.get('cell_indices_omitted'))]
+        return params if len(kept) == len(params['overlay']) else {**params, 'overlay': kept}
+
+    @staticmethod
+    def _panels_hold_indices(inputs: dict[str, Any], params: dict[str, Any]) -> bool:
+        """Whether a Panels record names cells by index anywhere (a crop, or
+        a cell-set overlay layer): those are numbered against `n_cells`."""
+        return inputs.get('cell_indices') is not None or any(
+            isinstance(l, dict) and l.get('kind') == 'cellset' for l in params.get('overlay') or [])
+
+    def _check_panels_cell_count(self, claimed: Any, inputs: dict[str, Any], params: dict[str, Any]) -> None:
+        """Refuse index lists numbered against another cell count (a copy of
+        a record saved before cells were removed): stamping today's count on
+        them would draw values on the wrong cells."""
+        if claimed is not None and claimed != self.n_cells and self._panels_hold_indices(inputs, params):
+            raise ValueError(f"This figure's cells were picked when the dataset had {claimed} cells and it now has "
+                             f"{self.n_cells}; the saved cells cannot be found again")
+
     def _figure_cell_inputs(self, inputs: dict[str, Any]) -> dict[str, Any]:
         """Which cells a figure counts: a named subset (validated now, resolved
         at draw time so it follows edits) or an explicit index list (a
@@ -8167,6 +8192,8 @@ class DataAdaptor:
         if kind not in self.FIGURE_KINDS:
             raise ValueError(f"Unknown figure kind '{kind}'; expected one of {', '.join(self.FIGURE_KINDS)}")
         clean_inputs = self._validate_figure_inputs(kind, inputs)
+        if kind == 'embedding_panels':
+            params = self._panels_replayable(params)
         merged = self._figure_defaults(kind)
         if kind in ('enrichment_heatmap', 'enrichment_network') and not (params or {}).get('value'):
             # ORA results have no NES; a signed −log10 padj is the honest default
@@ -8193,6 +8220,7 @@ class DataAdaptor:
             self._check_enrichment_order_params(merged)
         if kind == 'embedding_panels':
             self._check_panels_params(merged)
+            self._check_panels_cell_count(inputs.get('n_cells'), clean_inputs, merged)
         now = datetime.now(timezone.utc).isoformat(timespec='seconds')
         store = self._enrichment_store()
         input_ids = {}
@@ -8268,6 +8296,8 @@ class DataAdaptor:
                       inputs: dict[str, Any] | None = None) -> dict[str, Any]:
         from datetime import datetime, timezone  # noqa: PLC0415
         record = self.get_figure(figure_id)
+        if record['kind'] == 'embedding_panels':
+            params = self._panels_replayable(params)
         changes: dict[str, Any] = {'id': figure_id}
         if inputs is not None:
             if record['kind'] not in self._MUTABLE_INPUT_KINDS:
@@ -8303,6 +8333,8 @@ class DataAdaptor:
                     self._check_panels_params(merged)
                 record['params'].update(delta)
                 changes['params'] = self._loggable_params(record['kind'], delta)
+        if record['kind'] == 'embedding_panels' and inputs is not None:
+            self._check_panels_cell_count(inputs.get('n_cells'), record['inputs'], record['params'])
         if len(changes) > 1:
             record['updated_at'] = datetime.now(timezone.utc).isoformat(timespec='seconds')
             self._put_figure(record)
@@ -8381,7 +8413,7 @@ class DataAdaptor:
             raise FigureInputMissing(f"Embedding '{emb}' no longer has dimension "
                                      f"{max(inp['dim_x'], inp['dim_y'])}; the figure cannot be drawn")
         cells = inp.get('cell_indices')
-        if cells is not None and inp.get('n_cells') != self.n_cells:
+        if self._panels_hold_indices(inp, params) and inp.get('n_cells') != self.n_cells:
             raise FigureInputMissing(
                 f"The figure's cells were picked when the dataset had {inp.get('n_cells')} cells and it now has "
                 f"{self.n_cells}; the saved cells cannot be found again")
