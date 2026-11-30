@@ -2,11 +2,14 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState, type Reac
 import { useStore } from '../store'
 import {
   appendDataset, fetchFigures, fetchFigure, fetchFigureData, updateFigure, deleteFigure, createFigure, attachFigureToRecord,
+  openPanelsFigure,
 } from '../hooks/useData'
+import { figureHasUnsavedChanges } from '../lib/panelsFigureRecord'
+import PanelsFigureSummary from './figures/PanelsFigureSummary'
 import {
   FIGURE_KIND_LABELS, figureFilename, hexColor, svgToPngBlob, canvasToPngBlob, blobToBase64, downloadBlob, paramsToBarplotConfig,
   type FigureRecord, type FigureSummary, type FigureData, type EnrichmentHeatmapData, type EnrichmentNetworkData,
-  type CrosstabData, type ExpressionHeatmapData, type CnvHeatmapData, type ExpressionDotplotData, inputsSummary,
+  type CrosstabData, type ExpressionHeatmapData, type CnvHeatmapData, type ExpressionDotplotData, type PanelsSummaryData, inputsSummary,
 } from '../lib/figures'
 import { FIGURE_SCHEMAS, coerceParams, type ParamField } from '../lib/figureSchemas'
 import { standaloneSvg, downloadText } from '../lib/svgExport'
@@ -266,6 +269,28 @@ export default function FiguresView() {
   }, [])
 
   const isCanvasKind = record?.kind === 'expression_heatmap' || record?.kind === 'cnv_heatmap'
+  // A saved Panels figure is drawn (and exported) in the Panels tab, not here.
+  const isPanelsKind = record?.kind === 'embedding_panels'
+  const [opening, setOpening] = useState(false)
+  const openInPanels = useCallback(async () => {
+    if (!record) return
+    const st = useStore.getState()
+    const cur = st.activeFigure
+    if (cur) {
+      const ds = st.datasets[cur.slot]
+      if (figureHasUnsavedChanges(cur, ds?.displayPreferences ?? st.displayPreferences, ds?.displayLayer ?? 'X') &&
+          !window.confirm('The figure in the Panels tab has unsaved changes. Discard them and open this one?')) return
+    }
+    setOpening(true); setError(null)
+    try {
+      const notes = await openPanelsFigure(record.id, activeSlot)
+      if (notes.length) useStore.getState().setError(notes.join('\n'))
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setOpening(false)
+    }
+  }, [record, activeSlot])
 
   // The heatmap is a canvas (a genes × bins matrix is too many cells for SVG), so it exports as PNG only.
   const renderPng = useCallback(async (scale: number): Promise<Blob> => {
@@ -353,6 +378,8 @@ export default function FiguresView() {
         <div style={{ fontSize: '13px', color: '#eee', fontWeight: 600, marginBottom: '6px' }}>{title}</div>
         <CnvHeatmapFigure ref={canvasRef} data={data as CnvHeatmapData} legends="inline" />
       </div>
+    ) : record.kind === 'embedding_panels' ? (
+      <PanelsFigureSummary data={data as PanelsSummaryData} title={title} onOpen={openInPanels} opening={opening} />
     ) : record.kind === 'expression_dotplot' ? (
       <ExpressionDotplotFigure ref={svgRef} data={data as ExpressionDotplotData} params={coerced} title={title} width={plotWidth} background={BG} />
     ) : (
@@ -387,12 +414,12 @@ export default function FiguresView() {
 
       <div style={styles.canvas}>
         <div style={styles.toolbar}>
-          <button style={{ ...styles.button, ...(!record || !data || isCanvasKind ? styles.disabled : {}) }} disabled={!record || !data || isCanvasKind} onClick={exportSvg} title={isCanvasKind ? 'The expression heatmap is a canvas: PNG only' : 'Vector export'}>Export SVG</button>
-          <button style={{ ...styles.button, ...(!record || !data ? styles.disabled : {}) }} disabled={!record || !data} onClick={exportPng}>Export PNG</button>
+          <button style={{ ...styles.button, ...(!record || !data || isCanvasKind || isPanelsKind ? styles.disabled : {}) }} disabled={!record || !data || isCanvasKind || isPanelsKind} onClick={exportSvg} title={isPanelsKind ? 'Open it in Panels to export' : isCanvasKind ? 'The expression heatmap is a canvas: PNG only' : 'Vector export'}>Export SVG</button>
+          <button style={{ ...styles.button, ...(!record || !data || isPanelsKind ? styles.disabled : {}) }} disabled={!record || !data || isPanelsKind} onClick={exportPng} title={isPanelsKind ? 'Open it in Panels to export' : undefined}>Export PNG</button>
           <select style={{ ...styles.select, width: '64px' }} value={pngScale} onChange={(e) => setPngScale(Number(e.target.value))} title="PNG scale">
             {[1, 2, 3, 4].map((s) => <option key={s} value={s}>{s}×</option>)}
           </select>
-          <button style={{ ...styles.button, ...(!record || !data || busy || dirty ? styles.disabled : {}) }} disabled={!record || !data || busy || dirty} onClick={attach} title={dirty ? 'Save the figure first: the record must be able to reproduce what it shows' : "Rasterise and attach to the analysis record, linked to this figure's step"}>Attach to record</button>
+          <button style={{ ...styles.button, ...(!record || !data || busy || dirty || isPanelsKind ? styles.disabled : {}) }} disabled={!record || !data || busy || dirty || isPanelsKind} onClick={attach} title={dirty ? 'Save the figure first: the record must be able to reproduce what it shows' : "Rasterise and attach to the analysis record, linked to this figure's step"}>Attach to record</button>
           <button style={{ ...styles.button, ...(!record || busy ? styles.disabled : {}) }} disabled={!record || busy} onClick={duplicate}>Duplicate</button>
           <button style={{ ...styles.button, ...(!record || busy ? styles.disabled : {}) }} disabled={!record || busy} onClick={remove}>Delete</button>
           {toast && <span style={styles.toast}>{toast}</span>}

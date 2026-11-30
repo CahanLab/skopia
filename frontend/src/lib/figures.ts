@@ -130,7 +130,20 @@ export interface ExpressionDotplotData {
  *  view never has to guess what it is drawing. */
 export interface FigureDataTag { figure_id?: string; kind?: FigureKind }
 
-export type FigureData = (EnrichmentHeatmapData | EnrichmentNetworkData | CrosstabData | ExpressionHeatmapData | CnvHeatmapData | ExpressionDotplotData) & FigureDataTag
+/** `figure_data` of a saved Panels figure: a summary; the Panels tab draws it. */
+export interface PanelsSummaryData {
+  embedding: string
+  dim_x: number
+  dim_y: number
+  n_cells: number
+  rows: number
+  cols: number
+  panels: { title: string; color_mode: string; source: string }[]
+  n_overlay: number
+  note: string | null
+}
+
+export type FigureData = (EnrichmentHeatmapData | EnrichmentNetworkData | CrosstabData | ExpressionHeatmapData | CnvHeatmapData | ExpressionDotplotData | PanelsSummaryData) & FigureDataTag
 
 export interface BarplotConfigLike {
   columnA: string

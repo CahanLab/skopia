@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { useStore, Schema } from '../store'
-import { addGeneSetHighlightLayer, colorByColumn, savePanelsFigure, showEmbeddingColoredBy } from './useData'
+import { addGeneSetHighlightLayer, colorByColumn, openPanelsFigure, savePanelsFigure, showEmbeddingColoredBy } from './useData'
+import { figureToRecord, scoringSnapshot } from '../lib/panelsFigureRecord'
 
 // While Panels shows a figure of the active dataset, the panes colour its
 // active panel instead of the Embedding (lib/figurePanels.panelRouteTarget).
@@ -168,5 +169,64 @@ describe('saving the Panels figure', () => {
     const calls = stubFigureApi()
     await savePanelsFigure()
     expect(calls[0].url).toBe('/api/figures?dataset=secondary')
+  })
+})
+
+describe('opening a saved Panels figure', () => {
+  // A record as the backend stores it, made from a real figure.
+  function storedRecord(over: { cell_indices?: number[] | null; n_cells?: number } = {}) {
+    useStore.getState().createFigure([0, 1, 2], [[0, 0], [1, 1], [2, 2]], 'X_umap')
+    useStore.setState({ centerPanelView: 'figure' })   // so the layer lands on the figure
+    const s = useStore.getState()
+    const id = s.activeFigure!.panels[0].id
+    s.colorFigurePanel(id, { ...s.activeFigure!.panels[0], colorMode: 'metadata', selectedColorColumn: 'grp' })
+    s.updateFigure({ title: 'Limb' })
+    s.addHighlightLayer({ id: 'g', color: '#ff0000', intensity: 1, source: { kind: 'geneset', label: 'heart', genes: ['Myl7'], values: [0, 0, 0], min: 0, max: 0, thresholdMode: 'above', lo: 0.5, hi: 2 } })
+    const scoring = { ...scoringSnapshot(s.displayPreferences, 'X'), geneSetScoringMethod: 'mean' as const, expressionTransform: 'log1p' as const }
+    const { title, inputs, params } = figureToRecord(useStore.getState().activeFigure!, scoring)
+    s.closeFigure()
+    return { id: 'fig_4', kind: 'embedding_panels', title, inputs: { ...inputs, cell_subset: null, n_cells: 3, ...over }, params }
+  }
+
+  function stubOpenApi(record: unknown) {
+    const calls: { method: string; url: string; body: Record<string, unknown> | null }[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET'
+      const body = init?.body ? JSON.parse(String(init.body)) : null
+      calls.push({ method, url, body })
+      const json = (x: unknown) => new Response(JSON.stringify(x), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.startsWith('/api/figures/')) return json(record)
+      if (url.startsWith('/api/embedding/')) return json({ name: 'X_umap', coordinates: [[0, 0], [5, 5], [2, 2]], dim_x: 0, dim_y: 1 })
+      if (url.startsWith('/api/expression/multi')) return json({ genes: ['Myl7'], values: [0, 1, 2], min: 0, max: 2 })
+      throw new Error(`unexpected ${url}`)
+    }))
+    return calls
+  }
+
+  it('rebuilds it in Panels, coordinates from the embedding, overlay rescored with its saved settings', async () => {
+    const record = storedRecord()
+    const calls = stubOpenApi(record)
+    useStore.setState({ centerPanelView: 'scatter' })
+    const notes = await openPanelsFigure('fig_4')
+    expect(notes).toEqual([])
+    const s = useStore.getState()
+    expect(s.centerPanelView).toBe('figure')
+    const fig = s.activeFigure!
+    expect(fig).toMatchObject({ title: 'Limb', savedId: 'fig_4', allCells: true, slot: 'primary', embeddingName: 'X_umap' })
+    expect(fig.coordinates).toEqual([[0, 0], [5, 5], [2, 2]])
+    expect(fig.panels[0]).toMatchObject({ colorMode: 'metadata', selectedColorColumn: 'grp' })
+    expect(fig.scoring?.expressionTransform).toBe('log1p')
+    const layer = fig.overlayLayers[0]
+    expect(layer.source).toMatchObject({ kind: 'geneset', genes: ['Myl7'], values: [0, 1, 2], lo: 0.5, hi: 2 })
+    const score = calls.find((c) => c.url.startsWith('/api/expression/multi'))!
+    expect(score.body).toMatchObject({ genes: ['Myl7'], transform: 'log1p' })
+    expect(calls.find((c) => c.url.startsWith('/api/embedding/'))!.url).toContain('dim_x=0&dim_y=1')
+  })
+
+  it('refuses a crop whose dataset has a different cell count now', async () => {
+    const record = storedRecord({ cell_indices: [0, 2], n_cells: 4000 })
+    stubOpenApi(record)
+    await expect(openPanelsFigure('fig_4')).rejects.toThrow(/4000 cells/)
+    expect(useStore.getState().activeFigure).toBeNull()
   })
 })
