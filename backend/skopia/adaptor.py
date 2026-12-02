@@ -920,7 +920,7 @@ RESERVED_SUBSET_NAMES = frozenset({'spatial', 'neighbors', 'pca', 'umap', 'leide
 # one prefix extends another; none do today.
 OBS_PREFIX_GROUPS = (
     'UCell_', 'LR_', 'SCN_', 'contour_', SUBSET_OBS_PREFIX, 'territory_',
-    'cnv', 'leiden', 'louvain', 'dpt_',
+    'cnv', 'leiden', 'louvain', 'dpt_', 'core',
 )
 
 # Value pairs whose True side needs no asking when converting to boolean.
@@ -966,6 +966,9 @@ _TEXT_DEFAULTS: dict[str, Any] = {
 # uns['diffmap_evals'] has room for one map; DPT needs both, for any map.
 DIFFMAP_UNS = 'skopia_diffmaps'
 DPT_UNS = 'skopia_dpt'
+#: Core-cluster runs, keyed by their label column: a JSON string each (h5ad
+#: refuses the nested per-core table).
+CORE_UNS = 'skopia_core_clusters'
 _LINE_DEFAULTS: dict[str, Any] = {
     'dimX': 0, 'dimY': 1, 'smoothedPoints': None, 'drawType': 'pencil',
     'closed': False, 'visible': True, 'strokeColor': '#4ecdc4',
@@ -3550,6 +3553,11 @@ class DataAdaptor:
         # A subset's Leiden or pseudotime result is recorded by column name;
         # without this the renamed column would drop out of the subset tree.
         self._subset_rename_obs_key(column, name)
+        # A core-cluster run's record names its stability column; it follows
+        # the labels so deleting the subset still finds both.
+        cores = self.adata.uns.get(CORE_UNS)
+        if isinstance(cores, Mapping) and column in cores:
+            self.adata.uns[CORE_UNS] = {(name if k == column else k): v for k, v in cores.items()}
         result = {'column': column, 'new_name': name, 'moved_colors': colors is not None}
         self._log_action('rename_obs_column', {'column': column, 'new_name': name}, result)
         return result
@@ -5664,7 +5672,7 @@ class DataAdaptor:
                  if v is None or isinstance(v, (str, int, float, bool, np.generic))}
         if step in ('hvg', 'pca', 'graph'):
             derived[step] = {'key': key, 'params': clean}
-        elif step in ('umap', 'leiden', 'diffmap', 'dpt'):
+        elif step in ('umap', 'leiden', 'diffmap', 'dpt', 'core'):
             derived.setdefault(step, {})[key] = clean
         elif step == 'pca_subsets':
             derived.setdefault('pca_subsets', {})[key] = dict(extra or {})
@@ -5678,7 +5686,7 @@ class DataAdaptor:
         changed = False
         for entry in registry.values():
             derived = entry.get('derived') or {}
-            for step in ('leiden', 'dpt'):
+            for step in ('leiden', 'dpt', 'core'):
                 rec = derived.get(step)
                 if isinstance(rec, dict) and old in rec:
                     derived[step] = {(new if k == old else k): v for k, v in rec.items()}
@@ -5697,7 +5705,7 @@ class DataAdaptor:
         for step in ('hvg', 'pca', 'graph'):
             if (derived.get(step) or {}).get('key') == key:
                 derived.pop(step)
-        for step in ('umap', 'leiden', 'pca_subsets', 'diffmap', 'dpt'):
+        for step in ('umap', 'leiden', 'pca_subsets', 'diffmap', 'dpt', 'core'):
             if isinstance(derived.get(step), dict):
                 derived[step].pop(key, None)
         entry['derived'] = derived
@@ -5803,6 +5811,9 @@ class DataAdaptor:
         # would remove it).
         diffmaps = recorded_keys('diffmap')
         dpts = recorded_keys('dpt')
+        # Core clusters likewise: a dataset run over a graph named like the
+        # subset writes core_<name> too.
+        cores = recorded_keys('core')
 
         def own(where: str, key: str) -> bool:
             store = {'obsm': self.adata.obsm, 'obsp': self.adata.obsp}.get(where, self.adata.obs.columns)
@@ -5819,6 +5830,7 @@ class DataAdaptor:
             'pca_subsets': [k for k in pc_subsets if own('obsm', k)],
             'diffmap': [k for k in diffmaps if own('obsm', k)],
             'dpt': [c for c in dpts if own('obs', c)],
+            'core': [c for c in cores if own('obs', c)],
         }
 
     def _subset_summary(
@@ -6022,6 +6034,8 @@ class DataAdaptor:
                 del self.adata.obs[col]
                 self._forget_registered(DPT_UNS, col)
                 dropped.append(col)
+            for col in derived['core']:
+                dropped.extend(self._drop_core_clusters(col))
 
             # Shapes and territories drawn on an embedding that is gone have
             # no coordinates left to live in, so they go with it.
@@ -11075,6 +11089,216 @@ class DataAdaptor:
                 'resolution': resolution, 'graph_key': graph_key})
         self._log_action('leiden', params, result, subset=cell_indices)
         return result
+
+    # =========================================================================
+    # Core clusters
+    # =========================================================================
+
+    def prepare_core_clusters(
+        self,
+        resolution_min: float = 0.5,
+        resolution_max: float = 1.0,
+        n_partitions: int = 10,
+        threshold: float = 0.9,
+        min_size: int = 30,
+        seed: int = 0,
+        key_added: str = 'core',
+        graph_key: str | None = None,
+        active_cell_indices: list[int] | None = None,
+        cell_subset: str | None = None,
+    ) -> tuple[Callable[..., dict[str, Any]], Callable[[dict[str, Any]], dict[str, Any]]]:
+        """Label only the cells whose cluster survives re-clustering; see
+        :mod:`skopia.core_clusters` for the method and where its defaults
+        came from.
+
+        Reads a connectivity graph the dataset already has and writes
+        ``obs[<key>]`` (``C1`` … by decreasing size, ``unassigned`` for the
+        cells left out and for cells outside the run) and
+        ``obs[<key>_stability]`` (NaN outside the run), plus a record in
+        ``uns['skopia_core_clusters']``.
+
+        Args:
+            key_added: label column. Left at ``core``, a non-default graph or
+                a named subset derives its own name (``core_spatial``,
+                ``core_<subset>``), as Leiden does.
+            graph_key: obsp connectivity graph; None uses the default graph,
+                or a named subset's own graph when it has one.
+            active_cell_indices: run on these cells only (the graph is sliced
+                to them).
+            cell_subset: a named subset; its results never land on the
+                dataset's own ``core``.
+        """
+        from skopia import core_clusters as cc  # noqa: PLC0415
+
+        cc._check(resolution_min, resolution_max, n_partitions, threshold, min_size)
+        cell_indices, subset_name = self._resolve_cell_scope(cell_subset, active_cell_indices)
+        if subset_name is not None and not graph_key:
+            own_graph = f'{subset_name}_connectivities'
+            if own_graph in self.adata.obsp:
+                graph_key = own_graph
+        if graph_key:
+            self._require_graph(graph_key)
+            source_graph = graph_key
+        else:
+            prereq = self.check_prerequisites('leiden')
+            if not prereq['satisfied']:
+                raise ValueError(
+                    "Core clusters reads a neighbor graph and this dataset has none: "
+                    "run Neighbors first.")
+            source_graph = self._default_graph_key()
+            if source_graph not in self.adata.obsp:
+                raise ValueError("Core clusters reads a neighbor graph: run Neighbors first.")
+
+        if not isinstance(key_added, str) or not key_added.strip():
+            raise ValueError("Column name must not be empty.")
+        if key_added != 'core':
+            name = key_added.strip()
+        elif subset_name is not None:
+            name = _subset_output_name('core', subset_name, graph_key)
+        else:
+            name = _default_output_name('core', graph_key)
+        score_col = f'{name}_stability'
+        subset = self._subset_owning_column(name) or self._subset_owning_column(score_col)
+        if subset is not None:
+            raise ValueError(
+                f"'{name}' would overwrite the membership column of saved subset '{subset}'; "
+                "choose another column name.")
+
+        # Snapshot the graph: the job must not see a Neighbors re-run.
+        graph = self.adata.obsp[source_graph].tocsr()
+        graph = graph[cell_indices][:, cell_indices] if cell_indices is not None else graph.copy()
+        n_obs = self.n_cells
+        params: dict[str, Any] = {
+            'resolution_min': float(resolution_min), 'resolution_max': float(resolution_max),
+            'n_partitions': int(n_partitions), 'threshold': float(threshold),
+            'min_size': int(min_size), 'seed': int(seed), 'key_added': name,
+        }
+        if graph_key:
+            params['graph_key'] = graph_key
+        if subset_name is not None:
+            params['cell_subset'] = subset_name
+
+        def compute_fn(report: Callable[[float, str], None] | None = None) -> dict[str, Any]:
+            return cc.core_clusters(
+                graph, resolution_min=float(resolution_min), resolution_max=float(resolution_max),
+                n_partitions=int(n_partitions), threshold=float(threshold), min_size=int(min_size),
+                seed=int(seed), report=report)
+
+        def apply_fn(result: dict[str, Any]) -> dict[str, Any]:
+            if self.n_cells != n_obs:
+                raise ValueError("The dataset's cells changed while core clusters ran; run it again.")
+            from datetime import datetime, timezone  # noqa: PLC0415
+
+            from skopia.cnv import CLONE_PALETTE  # noqa: PLC0415
+
+            where = np.arange(n_obs) if cell_indices is None else np.asarray(cell_indices)
+            names = [f'C{i + 1}' for i in range(int(result['n_cores']))]
+            labels = np.full(n_obs, 'unassigned', dtype=object)
+            got = result['labels']
+            labels[where[got >= 0]] = [names[k] for k in got[got >= 0]]
+            self.adata.obs[name] = pd.Categorical(labels, categories=names + ['unassigned'])
+            # Grey for the cells left out, so the cores read against them.
+            self.adata.uns[f'{name}_colors'] = (
+                [CLONE_PALETTE[i % len(CLONE_PALETTE)] for i in range(len(names))] + ['#808080'])
+            score = np.full(n_obs, np.nan, dtype=np.float64)
+            score[where] = result['score']
+            self.adata.obs[score_col] = score
+
+            cores = []
+            for row in result['cores']:
+                nearest = row['nearest']
+                cores.append({
+                    'name': names[row['core']],
+                    'n_cells': row['n_cells'],
+                    'mean_stability': row['mean_stability'],
+                    'nearest_name': names[nearest] if nearest is not None else None,
+                    'nearest_agreement': row['nearest_agreement'],
+                })
+            n_cells = int(result['n_cells'])
+            summary = {
+                'status': 'completed',
+                'key_added': name,
+                'score_column': score_col,
+                'graph_key': graph_key,
+                'n_cores': int(result['n_cores']),
+                'n_cells': n_cells,
+                'n_assigned': int(result['n_assigned']),
+                'fraction_assigned': (float(result['n_assigned']) / n_cells) if n_cells else 0.0,
+                'cores': cores,
+                'curve': result['curve'],
+                'resolutions': result['resolutions'],
+                'clusters_per_partition': result['clusters_per_partition'],
+            }
+            if subset_name is not None:
+                summary['cell_subset'] = subset_name
+            if n_cells and summary['fraction_assigned'] < 0.05:
+                # Usually the top resolution is past the data's structure:
+                # Leiden then splits homogeneous groups at random and no cell
+                # keeps its cluster from one partition to the next.
+                summary['note'] = (
+                    "Few cells are stable across these partitions. Lower the top resolution "
+                    "(the partitions had "
+                    f"{min(result['clusters_per_partition'])} to {max(result['clusters_per_partition'])} clusters) "
+                    "or the stability threshold.")
+            record = {
+                'key': name,
+                'created_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+                'params': params,
+                **{k: v for k, v in summary.items() if k not in ('status', 'key_added')},
+            }
+            store = self.adata.uns.get(CORE_UNS)
+            store = dict(store) if isinstance(store, Mapping) else {}
+            store[name] = json.dumps(record)
+            self.adata.uns[CORE_UNS] = store
+            if subset_name is not None:
+                self._subset_record_step(subset_name, 'core', name, {
+                    'threshold': float(threshold), 'graph_key': graph_key})
+            self._log_action('core_clusters', params, {
+                k: summary[k] for k in ('key_added', 'score_column', 'n_cores', 'n_cells', 'n_assigned')
+            }, subset=cell_indices)
+            return summary
+
+        return compute_fn, apply_fn
+
+    def core_cluster_results(self) -> list[dict[str, Any]]:
+        """Stored core-cluster runs whose label column still exists."""
+        store = self.adata.uns.get(CORE_UNS)
+        if not isinstance(store, Mapping):
+            return []
+        out = []
+        for key, raw in store.items():
+            if key not in self.adata.obs.columns:
+                continue
+            try:
+                rec = json.loads(raw) if isinstance(raw, str) else None
+            except ValueError:
+                rec = None
+            if isinstance(rec, dict):
+                out.append({**rec, 'key': str(key)})
+        return out
+
+    def _drop_core_clusters(self, key: str) -> list[str]:
+        """Remove a core-cluster run: labels, colours, stability column, record."""
+        dropped = []
+        store = self.adata.uns.get(CORE_UNS)
+        store = dict(store) if isinstance(store, Mapping) else {}
+        score_col = f'{key}_stability'
+        raw = store.pop(key, None)
+        if isinstance(raw, str):
+            try:
+                score_col = json.loads(raw).get('score_column') or score_col
+            except ValueError:
+                pass
+        for col in (key, score_col):
+            if col in self.adata.obs.columns:
+                del self.adata.obs[col]
+                dropped.append(col)
+        self.adata.uns.pop(f'{key}_colors', None)
+        if store:
+            self.adata.uns[CORE_UNS] = store
+        else:
+            self.adata.uns.pop(CORE_UNS, None)
+        return dropped
 
     # =========================================================================
     # Diffusion maps and pseudotime

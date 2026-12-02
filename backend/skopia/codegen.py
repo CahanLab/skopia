@@ -704,6 +704,19 @@ REGISTRY: dict[str, ActionSpec] = {
         ),
     ),
 
+    'core_clusters': ActionSpec(
+        label='Core clusters', fidelity=SKOPIA, imports=SKOPIA_API,
+        code=_two_phase_on_selection('prepare_core_clusters'), replays_selection=True,
+        summary=lambda p, r: (
+            f"Core clusters: {_n(p.get('n_partitions'))} Leiden partitions at resolutions "
+            f"{p.get('resolution_min')} to {p.get('resolution_max')}"
+            + (f" over `{p['graph_key']}`" if p.get('graph_key') else '')
+            + f", cells with stability ≥ {p.get('threshold')} kept → {_n(r.get('n_cores'))} cores holding "
+            f"{_n(r.get('n_assigned'))} of {_n(r.get('n_cells'))} cells in `.obs['{r.get('key_added')}']` "
+            f"(stability in `.obs['{r.get('score_column')}']`)."
+        ),
+    ),
+
     'diffmap': ActionSpec(
         label='Diffusion map', fidelity=SKOPIA, imports=SKOPIA_API,
         code=_code_diffmap, replays_selection=True,

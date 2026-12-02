@@ -3719,6 +3719,45 @@ def run_leiden(request: LeidenRequest, dataset: str | None = Query(None)):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+class CoreClustersRequest(BaseModel):
+    resolution_min: float = 0.5
+    resolution_max: float = 1.0
+    n_partitions: int = 10
+    threshold: float = 0.9
+    min_size: int = 30
+    seed: int = 0
+    key_added: str = 'core'
+    graph_key: str | None = None
+    active_cell_indices: list[int] | None = None
+    #: A named cell subset: labels go to core_<name>, 'unassigned' outside.
+    cell_subset: str | None = None
+
+
+@router.post("/scanpy/core_clusters", status_code=202)
+def run_core_clusters(request: CoreClustersRequest, dataset: str | None = Query(None)):
+    """Core clusters: label only the cells an ensemble of Leiden partitions
+    agrees on (background task; one progress step per partition)."""
+    adaptor = get_adaptor(dataset)
+    try:
+        compute_fn, apply_fn = adaptor.prepare_core_clusters(**request.model_dump())
+        task_id = task_manager.submit(compute_fn, apply_fn)
+        return {"task_id": task_id, "status": "running"}
+    except HTTPException:
+        raise
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/scanpy/core_clusters/results")
+def core_cluster_results(dataset: str | None = Query(None)):
+    """Stored core-cluster runs (parameters, per-core table, threshold curve)."""
+    return {"results": get_adaptor(dataset).core_cluster_results()}
+
+
 class DiffmapRequest(BaseModel):
     n_comps: int = 15
     graph_key: str | None = None
