@@ -122,3 +122,30 @@ Reported by doc writers from reading the code (check before fixing):
   the old README/CHANGELOG (1,522, "a few percent").
 - No LICENSE file in the repo; `backend/pyproject.toml` and `CITATION.cff`
   say MIT.
+
+## Found while building Metacells, Core clusters and nested plot groups (2026-12-02)
+
+Open items, none blocking:
+
+- Metacells: Skopia's tests do not weight a metacell by `n_cells`, so a
+  3-cell metacell counts like a 60-cell one. Numeric `.obs` columns on the
+  metacell dataset are per-cell means (`total_counts` is not the metacell's
+  total). Two runs from one source give two tabs with the same name. No
+  preview of the size distribution before the run. SuperCell's approximate
+  mode (sample, then map the rest) is not implemented; large graphs are cut
+  into Leiden blocks instead, which was timed but not compared for quality.
+- Core clusters: the resolution range is set by hand; seed-to-seed agreement
+  did not single out a top resolution on the limb data. There is no step that
+  assigns the unassigned cells to their nearest core afterwards. Evidence is
+  two simulations and one real dataset
+  (`docs/measurements/2026-12-02-core-clusters.md`). The palette fix that
+  keeps a core from being drawn in the gray of `unassigned` is pinned by a
+  test but was not looked at again in the browser.
+- Nested plot groups: with one dominant group (84% `unassigned`), the other
+  groups' blocks are slivers in the per-cell heatmap; *one value per cell
+  group* is the readable view. The band reserved for slanted labels stays
+  empty above the tiers when the labels are upright.
+- `GET /api/obs/summaries` is requested about 11 times per refresh, once per
+  hook instance.
+- React warns that `CellPanel` / `CategoryColumn` mixes the `border`
+  shorthand with a longhand border property on rerender.
