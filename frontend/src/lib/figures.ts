@@ -82,7 +82,12 @@ export interface ExpressionHeatmapData {
   matrix: number[][]
   row_labels: string[]
   row_groups: (string | null)[]
-  column_groups: { name: string; start: number; size: number }[]
+  /** `levels`: under `then_by`, the group's label per grouping column. */
+  column_groups: { name: string; start: number; size: number; levels?: string[] }[]
+  /** Label columns nested inside the grouping column, outermost first. */
+  then_by?: string[]
+  /** The grouping columns, outermost first; null when the cells are not grouped. */
+  group_levels?: string[] | null
   n_bins: number
   n_cells: number
   n_genes_hidden?: number
@@ -114,6 +119,10 @@ export interface ExpressionDotplotData {
   row_groups: (string | null)[]
   categories: string[]
   category_colors: (string | null)[] | null
+  /** Under `then_by`: each category's label per grouping column; else null. */
+  category_levels?: string[][] | null
+  then_by?: string[]
+  group_levels?: string[]
   n_cells: number
   n_cells_per_category: number[]
   /** Fraction of the category's cells above the expression cutoff. */
@@ -175,6 +184,8 @@ export interface HeatmapConfigLike {
   groupColumns?: boolean
   /** Per-group view: false draws the group means on one scale (see `scaleRowsFor`). */
   scaleRows?: boolean
+  /** Label columns nested inside obsColumn, in order (see `thenByFor`). */
+  thenBy?: string[] | null
 }
 
 const CATEGORY_ORDERINGS: ReadonlySet<string> = new Set(['category', 'category_then_similarity', 'category_then_position'])
@@ -185,6 +196,17 @@ const CATEGORY_ORDERINGS: ReadonlySet<string> = new Set(['category', 'category_t
 export function heatmapGroupsFor(cfg: Pick<HeatmapConfigLike, 'cellOrdering' | 'obsColumn' | 'groups'>): string[] | null {
   if (!cfg.obsColumn || !CATEGORY_ORDERINGS.has(cfg.cellOrdering)) return null
   return cfg.groups && cfg.groups.length ? cfg.groups : null
+}
+
+/** The columns nested inside obsColumn, as sent: only while the plot groups
+ * its cells by obsColumn (always for a dot plot, under a category ordering
+ * for a heatmap; the backend refuses it otherwise), without obsColumn itself
+ * or repeats. null when there are none. */
+export function thenByFor(cfg: Pick<HeatmapConfigLike, 'cellOrdering' | 'obsColumn' | 'plotType' | 'thenBy'>): string[] | null {
+  if (!cfg.obsColumn) return null
+  if (cfg.plotType !== 'dotplot' && !CATEGORY_ORDERINGS.has(cfg.cellOrdering)) return null
+  const cols = Array.from(new Set(cfg.thenBy ?? [])).filter((c) => c && c !== cfg.obsColumn)
+  return cols.length ? cols : null
 }
 
 /** One column per group, as sent: asked for under the gene-set aggregates,
@@ -230,6 +252,7 @@ export function heatmapFigureFromConfig(cfg: HeatmapConfigLike, cellSubset: stri
       marker_restrict: src?.restrictTo ? restrictionWire(src.restrictTo) : null,
       marker_group_order: src?.groupOrder && src.groupOrder.length ? src.groupOrder : null,
       obs_column: cfg.obsColumn, line_name: cfg.lineName, transform, groups: heatmapGroupsFor(cfg),
+      then_by: thenByFor({ ...cfg, plotType: 'heatmap' }),
       ...cellInputs(cellSubset, cfg.cellIndices ?? null),
     },
     params: {
@@ -254,6 +277,7 @@ export function dotplotFigureFromConfig(cfg: HeatmapConfigLike, cellSubset: stri
       marker_restrict: src?.restrictTo ? restrictionWire(src.restrictTo) : null,
       marker_group_order: src?.groupOrder && src.groupOrder.length ? src.groupOrder : null,
       obs_column: cfg.obsColumn, transform, groups: d.groups && d.groups.length ? d.groups : null,
+      then_by: thenByFor({ ...cfg, plotType: 'dotplot' }),
       ...cellInputs(cellSubset, cfg.cellIndices ?? null),
     },
     params: {
@@ -343,7 +367,10 @@ export function defaultTitle(kind: FigureKind, inputs: Record<string, unknown>, 
   const restrict = inputs.marker_restrict as { label: string } | null | undefined
   const markers = inputs.marker_key ? [`markers ${String(inputs.marker_key)}${restrict ? ` in ${restrict.label}` : ''}`] : []
   const parts = [...markers, ...sets.slice(0, 3).map((s) => s.name)]
-  if (kind === 'expression_dotplot') return `Dot plot: ${parts.join(', ')} by ${String(inputs.obs_column)}`
+  if (kind === 'expression_dotplot') {
+    const by = [String(inputs.obs_column), ...((inputs.then_by as string[] | null | undefined) ?? [])]
+    return `Dot plot: ${parts.join(', ')} by ${by.join(', ')}`
+  }
   return `Expression heatmap: ${parts.join(', ')}`
 }
 
@@ -359,6 +386,8 @@ export function inputsSummary(inputs: Record<string, unknown>): string {
       parts.push(`in ${(v as { label: string }).label}`)
     } else if (k === 'groups' && Array.isArray(v)) {
       parts.push(`groups: ${v.join(', ')}`)
+    } else if (k === 'then_by' && Array.isArray(v)) {
+      if (v.length) parts.push(`then by: ${v.join(', ')}`)
     } else if (Array.isArray(v)) {
       parts.push(`${k}: ${v.length} items`)
     } else {

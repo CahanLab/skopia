@@ -59,7 +59,7 @@ describe('tab configs become figure records', () => {
     }
     expect(heatmapFigureFromConfig(cfg, null, 'log1p')).toEqual({
       kind: 'expression_heatmap',
-      inputs: { gene_sets: [{ name: 'collagen', genes: ['Col1a1', 'Col1a2'] }], marker_key: null, marker_restrict: null, marker_group_order: null, obs_column: 'leiden', line_name: 'L1', transform: 'log1p', groups: null, cell_subset: null, cell_indices: [3, 4] },
+      inputs: { gene_sets: [{ name: 'collagen', genes: ['Col1a1', 'Col1a2'] }], marker_key: null, marker_restrict: null, marker_group_order: null, obs_column: 'leiden', line_name: 'L1', transform: 'log1p', groups: null, then_by: null, cell_subset: null, cell_indices: [3, 4] },
       params: {
         cell_ordering: 'line_position', gene_ordering: 'peak_position', aggregate_gene_sets: true, n_bins: 20, group_columns: false, scale_rows: true,
         // no geneSetScoring on the config: the Display defaults

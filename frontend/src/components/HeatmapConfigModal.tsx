@@ -17,6 +17,7 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import {
   orderSelectedSets, groupLabel, folderSelectionState, restoreSelectedIds, toggleGroupPick, cleanGroupPick,
   restoreSetOrder, groupDisplayOrder, pickInOrder,
+  toggleThenBy,
 } from '../lib/heatmapGroups'
 import { DEFAULT_DOTPLOT_OPTIONS, markerBlockOrder, type DotplotOptions, type MarkerSource } from '../lib/markerSelection'
 import {
@@ -111,6 +112,8 @@ export default function HeatmapConfigModal({ config, onApply, onCancel }: Props)
   const [setOrder, setSetOrder] = useState<string[] | null>(() => restoreSetOrder(config?.selectedGeneSets ?? [], nonEmptySets))
   const [cellOrdering, setCellOrdering] = useState<HeatmapConfig['cellOrdering']>(config?.cellOrdering ?? cfgDefault(['heatmap', 'cell_ordering'], 'none' as HeatmapConfig['cellOrdering']))
   const [obsColumn, setObsColumn] = useState<string | null>(config?.obsColumn ?? null)
+  // Label columns nested inside obsColumn, in the order picked.
+  const [thenBy, setThenBy] = useState<string[]>(config?.thenBy ?? [])
   const [lineName, setLineName] = useState<string | null>(config?.lineName ?? null)
   const [geneOrdering, setGeneOrdering] = useState<HeatmapConfig['geneOrdering']>(config?.geneOrdering ?? cfgDefault(['heatmap', 'gene_ordering'], 'as_provided' as HeatmapConfig['geneOrdering']))
   const [aggregateGeneSets, setAggregateGeneSets] = useState(config?.aggregateGeneSets ?? cfgDefault(['heatmap', 'aggregate_gene_sets'], false))
@@ -137,6 +140,7 @@ export default function HeatmapConfigModal({ config, onApply, onCancel }: Props)
   // A new column invalidates both picks.
   const changeObsColumn = (col: string | null) => {
     setObsColumn(col)
+    setThenBy((t) => t.filter((c) => c !== col))
     setDotplot((d) => ({ ...d, groups: null }))
     setHeatmapGroups(null)
     setHeatmapGroupDrag(null)
@@ -144,6 +148,37 @@ export default function HeatmapConfigModal({ config, onApply, onCancel }: Props)
   }
   // "Groups to show": one checkbox per label, dragged into the order the
   // groups are drawn in (the column's order until the user drags).
+  // "Then by": more columns to split each group by, nested in pick order.
+  const thenByPicker = () => {
+    const choices = categoricalColumns.filter((c) => c !== obsColumn)
+    if (!obsColumn || choices.length === 0) return null
+    const picked = thenBy.filter((c) => choices.includes(c))
+    return (
+      <div style={{ marginTop: '8px' }} data-then-by>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+          <span style={styles.subTitle}>Then by</span>
+          <span style={styles.hint}>
+            {picked.length ? `${[obsColumn, ...picked].join(' → ')}` : 'split each group by another column, e.g. sample'}
+          </span>
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+          {choices.map((c) => {
+            const at = picked.indexOf(c)
+            return (
+              <button
+                key={c} type="button" data-then-by-column={c}
+                style={{ ...styles.smallButton, ...(at >= 0 ? { backgroundColor: 'rgba(78,205,196,0.2)', border: '1px solid #4ecdc4', color: '#bfeae6' } : {}) }}
+                onClick={() => setThenBy(toggleThenBy(picked, c))}
+              >
+                {at >= 0 && picked.length > 1 ? `${at + 1}. ` : ''}{c}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+    )
+  }
+
   const groupPicker = (
     pick: string[] | null, setPick: (next: string[] | null) => void,
     dragged: string[] | null, setDragged: (next: string[] | null) => void,
@@ -321,6 +356,7 @@ export default function HeatmapConfigModal({ config, onApply, onCancel }: Props)
       groups: cleanGroupPick(heatmapGroups, groupValues),
       cellOrdering,
       obsColumn: plotType === 'dotplot' || needsCategory ? obsColumn : null,
+      thenBy: thenBy.filter((c) => c !== obsColumn && categoricalColumns.includes(c)),
       lineName: plotType === 'heatmap' && needsLine ? lineName : null,
       geneOrdering,
       aggregateGeneSets,
@@ -544,6 +580,7 @@ export default function HeatmapConfigModal({ config, onApply, onCancel }: Props)
                 // a dragged order means "draw them like this": clustering would override it
                 () => setDotplot((d) => (d.groupOrdering === 'cluster' ? { ...d, groupOrdering: 'as_given' } : d)),
               )}
+              {thenByPicker()}
               <label style={{ ...styles.thresholdRow, marginTop: '8px' }} title="As given: the column's order (the chosen groups' order). Cluster: average-linkage on the per-gene standardised mean profiles, so groups that express the same genes sit together">
                 <span style={{ flex: 1 }}>Group order</span>
                 <select style={{ ...styles.inlineSelect, marginLeft: 0 }} value={dotplot.groupOrdering} onChange={(e) => setDotplot({ ...dotplot, groupOrdering: e.target.value as DotplotOptions['groupOrdering'] })} data-dotplot-group-ordering>
@@ -662,6 +699,7 @@ export default function HeatmapConfigModal({ config, onApply, onCancel }: Props)
                 )}
               </div>
               {needsCategory && groupPicker(heatmapGroups, setHeatmapGroups, heatmapGroupDrag, setHeatmapGroupDrag, 'heatmap')}
+              {needsCategory && thenByPicker()}
             </div>
 
             {/* Gene ordering */}

@@ -177,3 +177,54 @@ export function heatmapScale(data: { scale_rows?: boolean; value_range?: [number
     t: (v) => (span > 0 ? (v - lo) / span : 0),
   }
 }
+
+/** A run of adjacent groups that share their labels down to one level. */
+export interface GroupSpan {
+  label: string
+  /** Position and extent in the groups' own units (columns, bins, rows). */
+  start: number
+  size: number
+  /** Index of the run's first group, and how many groups it holds. */
+  first: number
+  count: number
+}
+
+/** Groups nested by several columns (`levels`, outermost first), as the
+ * tiers a plot labels them with: one list of runs per outer level, each run
+ * the adjacent groups that share every label down to that level. The
+ * innermost level is not a tier: each group carries that label itself
+ * (`innerGroupLabel`). Empty when the groups are not nested. */
+export function nestedGroupSpans(groups: readonly { levels?: string[]; start: number; size: number }[]): GroupSpan[][] {
+  const depth = groups[0]?.levels?.length ?? 0
+  if (depth < 2 || groups.some((g) => (g.levels?.length ?? 0) !== depth)) return []
+  const tiers: GroupSpan[][] = []
+  for (let d = 0; d < depth - 1; d++) {
+    const spans: GroupSpan[] = []
+    let prefix: string | null = null
+    groups.forEach((g, i) => {
+      const key = JSON.stringify(g.levels!.slice(0, d + 1))
+      const last = spans[spans.length - 1]
+      if (last && key === prefix) {
+        last.size = g.start + g.size - last.start
+        last.count++
+      } else {
+        spans.push({ label: g.levels![d], start: g.start, size: g.size, first: i, count: 1 })
+        prefix = key
+      }
+    })
+    tiers.push(spans)
+  }
+  return tiers
+}
+
+/** What a nested group is labelled with beside its tiers: its innermost
+ * label. A group that is not nested keeps its name. */
+export function innerGroupLabel(group: { name: string; levels?: string[] }): string {
+  const levels = group.levels
+  return levels && levels.length > 1 ? levels[levels.length - 1] : group.name
+}
+
+/** Add or remove a nested column, keeping the order they were picked in. */
+export function toggleThenBy(picked: readonly string[], column: string): string[] {
+  return picked.includes(column) ? picked.filter((c) => c !== column) : [...picked, column]
+}

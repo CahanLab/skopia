@@ -549,6 +549,9 @@ export interface HeatmapConfig {
   groupColumns?: boolean
   // Per-group view: false colours the group means on one scale, not each row 0..1.
   scaleRows?: boolean
+  // Label columns nested inside obsColumn, in order (cluster, then sample);
+  // sent only as `thenByFor` allows. Shared by the heatmap and the dot plot.
+  thenBy?: string[] | null
   // Restrict the heatmap to these cells (e.g. the subset a gene clustering
   // ran on). null/absent = every cell. cellLabel is shown in the toolbar.
   cellIndices?: number[] | null

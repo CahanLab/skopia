@@ -1,5 +1,6 @@
 import { forwardRef, useMemo } from 'react'
 import { divergingColor, figureInk, hexColor, sequentialColor, truncate, type ExpressionDotplotData } from '../../lib/figures'
+import { innerGroupLabel, nestedGroupSpans } from '../../lib/heatmapGroups'
 
 /** Scanpy-style dot plot: one dot per gene × group, its area the fraction of
  *  the group's cells expressing the gene and its colour the mean expression.
@@ -55,7 +56,18 @@ export const ExpressionDotplotFigure = forwardRef<SVGSVGElement, ExpressionDotpl
   // Cell size follows the width left beside the row labels, within what a
   // dot and a label can use; the legends sit below the grid so a narrow
   // panel (the Figures tab's) never pushes them out of view.
-  const rowNames = (swap ? data.genes : data.categories).map((s) => truncate(s, 28))
+  // Groups nested by several columns: with the groups as rows, each row is
+  // labelled by its innermost label and the outer columns become bracketed
+  // tiers to the left. As columns (swap) the labels are rotated and stay
+  // whole; a heavier line marks where the outermost label changes.
+  const levels = data.category_levels ?? null
+  const tiers = useMemo(
+    () => (levels ? nestedGroupSpans(levels.map((lv, i) => ({ levels: lv, start: i, size: 1 }))) : []),
+    [levels],
+  )
+  const catLabels = levels && !swap ? data.categories.map((name, i) => innerGroupLabel({ name, levels: levels[i] })) : data.categories
+  const outerStarts = tiers.length ? tiers[0].map((s) => s.first).filter((i) => i > 0) : []
+  const rowNames = (swap ? data.genes : catLabels).map((s) => truncate(s, 28))
   const colNames = (swap ? data.categories : data.genes).map((s) => truncate(s, 24))
   const groupRuns = runs(data.row_groups)
   const groupNames = Array.from(new Set(groupRuns.map((r) => r.name)))
@@ -63,7 +75,9 @@ export const ExpressionDotplotFigure = forwardRef<SVGSVGElement, ExpressionDotpl
   const longestRow = Math.max(0, ...rowNames.map((l) => l.length))
   const cell = Math.max(14, Math.min(28, Math.floor(((width ?? 600) - Math.min(240, 10 + longestRow * 7.4) - 40) / Math.max(1, nCols))))
   const fontSize = Math.max(8, Math.min(12, cell * 0.6))
-  const rowLabelW = Math.min(240, 10 + longestRow * fontSize * 0.62) + (swap && groupRuns.length ? 12 : 0)
+  const tierW = swap ? [] : tiers.map((spans) => Math.min(130, 14 + Math.max(0, ...spans.map((s) => truncate(s.label, 20).length)) * fontSize * 0.62))
+  const tiersW = tierW.reduce((a, b) => a + b, 0)
+  const rowLabelW = Math.min(240, 10 + longestRow * fontSize * 0.62) + (swap && groupRuns.length ? 12 : 0) + tiersW
   const colLabelH = Math.min(150, 10 + Math.max(0, ...colNames.map((l) => l.length)) * fontSize * 0.55) + (!swap && groupRuns.length ? 8 : 0)
   const titleH = title ? 24 : 0
   const left = rowLabelW + 8
@@ -128,7 +142,7 @@ export const ExpressionDotplotFigure = forwardRef<SVGSVGElement, ExpressionDotpl
       {/* row labels, with the category colour when the dataset has one */}
       {rowNames.map((label, i) => (
         <g key={i}>
-          {!swap && data.category_colors?.[i] && (
+          {!swap && !tiers.length && data.category_colors?.[i] && (
             <rect x={left - 8} y={top + i * cell + cell / 2 - 4} width={5} height={8} fill={data.category_colors[i] ?? '#888'} />
           )}
           <text
@@ -140,6 +154,28 @@ export const ExpressionDotplotFigure = forwardRef<SVGSVGElement, ExpressionDotpl
             {label}
           </text>
         </g>
+      ))}
+      {/* outer grouping columns: a bracket over the rows it spans, coloured as the group when the dataset has colours */}
+      {!swap && tiers.map((spans, d) => {
+        const right = left - (rowLabelW - tiersW) - tierW.slice(d + 1).reduce((a, b) => a + b, 0)
+        return spans.map((span) => (
+          <g key={`tier-${d}-${span.first}`}>
+            <rect
+              x={right - 5} y={top + span.start * cell + 2} width={3} height={span.size * cell - 4}
+              fill={(d === 0 && data.category_colors?.[span.first]) || ink.muted}
+            />
+            <text x={right - 9} y={top + (span.start + span.size / 2) * cell + fontSize * 0.35} fill={ink.text} fontSize={fontSize} textAnchor="end">
+              <title>{span.label}</title>
+              {truncate(span.label, 20)}
+            </text>
+          </g>
+        ))
+      })}
+      {/* heavier lines where the outermost group changes */}
+      {outerStarts.map((i) => swap ? (
+        <line key={`o${i}`} x1={left + i * cell} x2={left + i * cell} y1={top} y2={top + gridH} stroke={ink.muted} strokeWidth={1.2} />
+      ) : (
+        <line key={`o${i}`} x1={left - (rowLabelW - tiersW)} x2={left + gridW} y1={top + i * cell} y2={top + i * cell} stroke={ink.muted} strokeWidth={1.2} />
       ))}
       {/* grid lines */}
       {Array.from({ length: nRows + 1 }, (_, i) => (
