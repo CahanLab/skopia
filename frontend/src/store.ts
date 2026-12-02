@@ -549,6 +549,9 @@ export interface HeatmapConfig {
   groupColumns?: boolean
   // Per-group view: false colours the group means on one scale, not each row 0..1.
   scaleRows?: boolean
+  // Label columns nested inside obsColumn, in order (cluster, then sample);
+  // sent only as `thenByFor` allows. Shared by the heatmap and the dot plot.
+  thenBy?: string[] | null
   // Restrict the heatmap to these cells (e.g. the subset a gene clustering
   // ran on). null/absent = every cell. cellLabel is shown in the toolbar.
   cellIndices?: number[] | null
@@ -1023,6 +1026,7 @@ interface AppState {
   isDownsampleModalOpen: boolean
   isStemFinderModalOpen: boolean
   isCnvModalOpen: boolean
+  isMetacellsModalOpen: boolean
   isPseudotimeModalOpen: boolean
   isMultiContourModalOpen: boolean
   isTerritoryPanelOpen: boolean
@@ -1325,6 +1329,7 @@ interface AppState {
   setDownsampleModalOpen: (open: boolean) => void
   setStemFinderModalOpen: (open: boolean) => void
   setCnvModalOpen: (open: boolean) => void
+  setMetacellsModalOpen: (open: boolean) => void
   setPseudotimeModalOpen: (open: boolean) => void
   setMultiContourModalOpen: (open: boolean) => void
   setDefineSectionsOpen: (open: boolean) => void
@@ -1664,6 +1669,7 @@ export const useStore = create<AppState>((set, get) => {
     isDownsampleModalOpen: false,
     isStemFinderModalOpen: false,
     isCnvModalOpen: false,
+    isMetacellsModalOpen: false,
     isPseudotimeModalOpen: false,
     isMultiContourModalOpen: false,
     isDefineSectionsOpen: false,
@@ -2895,6 +2901,7 @@ export const useStore = create<AppState>((set, get) => {
     setDownsampleModalOpen: (open) => set({ isDownsampleModalOpen: open }),  // global
     setStemFinderModalOpen: (open) => set({ isStemFinderModalOpen: open }),  // global
     setCnvModalOpen: (open) => set({ isCnvModalOpen: open }),  // global
+    setMetacellsModalOpen: (open) => set({ isMetacellsModalOpen: open }),  // global
     setPseudotimeModalOpen: (open) => set({ isPseudotimeModalOpen: open }),  // global
     setMultiContourModalOpen: (open) => set({ isMultiContourModalOpen: open }),  // global
     setDefineSectionsOpen: (open) => set({ isDefineSectionsOpen: open }),  // global

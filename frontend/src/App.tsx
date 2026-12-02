@@ -25,6 +25,7 @@ import MultiContourModal from './components/MultiContourModal'
 import AnalysisRecordPanel from './components/AnalysisRecordPanel'
 import LocalizeModal from './components/LocalizeModal'
 import MergeSpotsModal from './components/MergeSpotsModal'
+import MetacellsModal from './components/MetacellsModal'
 import DownsampleModal from './components/DownsampleModal'
 import StemFinderModal from './components/StemFinderModal'
 import CnvModal from './components/CnvModal'
@@ -2327,6 +2328,7 @@ export default function App() {
       <AnalysisRecordPanel />
       <LocalizeModal />
       <MergeSpotsModal />
+      <MetacellsModal />
       <DownsampleModal />
       <StemFinderModal />
       <CnvModal />

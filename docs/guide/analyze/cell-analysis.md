@@ -178,6 +178,8 @@ Builds a 2-D embedding from two numeric `.obs` columns, for example a barnyard p
 
 - [Preprocess](preprocess.md)
 - [Diffusion maps and pseudotime](diffusion.md): also takes any graph
+- [Core clusters](core-clusters.md): labels only the cells whose cluster is stable
+- [Metacells](metacells.md): groups near-identical cells on the kNN graph into a smaller dataset
 - [Named subsets and the subset tree](../cells/subsets.md)
 - [Spatial neighbors and autocorrelation](../spatial/neighbors-autocorrelation.md): the spatial graph
 - [Differential expression and markers](differential-expression.md): compare the clusters

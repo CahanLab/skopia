@@ -920,7 +920,7 @@ RESERVED_SUBSET_NAMES = frozenset({'spatial', 'neighbors', 'pca', 'umap', 'leide
 # one prefix extends another; none do today.
 OBS_PREFIX_GROUPS = (
     'UCell_', 'LR_', 'SCN_', 'contour_', SUBSET_OBS_PREFIX, 'territory_',
-    'cnv', 'leiden', 'louvain', 'dpt_',
+    'cnv', 'leiden', 'louvain', 'dpt_', 'core',
 )
 
 # Value pairs whose True side needs no asking when converting to boolean.
@@ -966,6 +966,9 @@ _TEXT_DEFAULTS: dict[str, Any] = {
 # uns['diffmap_evals'] has room for one map; DPT needs both, for any map.
 DIFFMAP_UNS = 'skopia_diffmaps'
 DPT_UNS = 'skopia_dpt'
+#: Core-cluster runs, keyed by their label column: a JSON string each (h5ad
+#: refuses the nested per-core table).
+CORE_UNS = 'skopia_core_clusters'
 _LINE_DEFAULTS: dict[str, Any] = {
     'dimX': 0, 'dimY': 1, 'smoothedPoints': None, 'drawType': 'pencil',
     'closed': False, 'visible': True, 'strokeColor': '#4ecdc4',
@@ -3550,6 +3553,11 @@ class DataAdaptor:
         # A subset's Leiden or pseudotime result is recorded by column name;
         # without this the renamed column would drop out of the subset tree.
         self._subset_rename_obs_key(column, name)
+        # A core-cluster run's record names its stability column; it follows
+        # the labels so deleting the subset still finds both.
+        cores = self.adata.uns.get(CORE_UNS)
+        if isinstance(cores, Mapping) and column in cores:
+            self.adata.uns[CORE_UNS] = {(name if k == column else k): v for k, v in cores.items()}
         result = {'column': column, 'new_name': name, 'moved_colors': colors is not None}
         self._log_action('rename_obs_column', {'column': column, 'new_name': name}, result)
         return result
@@ -5664,7 +5672,7 @@ class DataAdaptor:
                  if v is None or isinstance(v, (str, int, float, bool, np.generic))}
         if step in ('hvg', 'pca', 'graph'):
             derived[step] = {'key': key, 'params': clean}
-        elif step in ('umap', 'leiden', 'diffmap', 'dpt'):
+        elif step in ('umap', 'leiden', 'diffmap', 'dpt', 'core'):
             derived.setdefault(step, {})[key] = clean
         elif step == 'pca_subsets':
             derived.setdefault('pca_subsets', {})[key] = dict(extra or {})
@@ -5678,7 +5686,7 @@ class DataAdaptor:
         changed = False
         for entry in registry.values():
             derived = entry.get('derived') or {}
-            for step in ('leiden', 'dpt'):
+            for step in ('leiden', 'dpt', 'core'):
                 rec = derived.get(step)
                 if isinstance(rec, dict) and old in rec:
                     derived[step] = {(new if k == old else k): v for k, v in rec.items()}
@@ -5697,7 +5705,7 @@ class DataAdaptor:
         for step in ('hvg', 'pca', 'graph'):
             if (derived.get(step) or {}).get('key') == key:
                 derived.pop(step)
-        for step in ('umap', 'leiden', 'pca_subsets', 'diffmap', 'dpt'):
+        for step in ('umap', 'leiden', 'pca_subsets', 'diffmap', 'dpt', 'core'):
             if isinstance(derived.get(step), dict):
                 derived[step].pop(key, None)
         entry['derived'] = derived
@@ -5803,6 +5811,9 @@ class DataAdaptor:
         # would remove it).
         diffmaps = recorded_keys('diffmap')
         dpts = recorded_keys('dpt')
+        # Core clusters likewise: a dataset run over a graph named like the
+        # subset writes core_<name> too.
+        cores = recorded_keys('core')
 
         def own(where: str, key: str) -> bool:
             store = {'obsm': self.adata.obsm, 'obsp': self.adata.obsp}.get(where, self.adata.obs.columns)
@@ -5819,6 +5830,7 @@ class DataAdaptor:
             'pca_subsets': [k for k in pc_subsets if own('obsm', k)],
             'diffmap': [k for k in diffmaps if own('obsm', k)],
             'dpt': [c for c in dpts if own('obs', c)],
+            'core': [c for c in cores if own('obs', c)],
         }
 
     def _subset_summary(
@@ -6022,6 +6034,8 @@ class DataAdaptor:
                 del self.adata.obs[col]
                 self._forget_registered(DPT_UNS, col)
                 dropped.append(col)
+            for col in derived['core']:
+                dropped.extend(self._drop_core_clusters(col))
 
             # Shapes and territories drawn on an embedding that is gone have
             # no coordinates left to live in, so they go with it.
@@ -7386,9 +7400,29 @@ class DataAdaptor:
         sel = self.select_marker_genes(key, restrict_to=restrict_to, **selection)
         return [{'name': r['group'], 'genes': [g['gene'] for g in r['genes']]} for r in sel['results'] if r['genes']]
 
+    def _then_by_columns(self, obs_column: str | None, then_by: list[str] | None) -> list[str]:
+        """The label columns an expression plot nests inside ``obs_column``,
+        checked: each exists, holds labels, and groups the cells only once."""
+        if not then_by:
+            return []
+        if not obs_column:
+            raise ValueError('then_by needs an obs_column to nest its columns inside')
+        out: list[str] = []
+        for name in then_by:
+            name = str(name)
+            if name == obs_column or name in out:
+                raise ValueError(f"then_by: '{name}' already groups the cells")
+            if name not in self.adata.obs.columns:
+                raise ValueError(f"then_by: column '{name}' not found in .obs")
+            if self._obs_kind(self.adata.obs[name]) not in self._LABEL_KINDS:
+                raise ValueError(f"then_by: '{name}' is not a label column (it holds numbers)")
+            out.append(name)
+        return out
+
     def dotplot_data(self, genes: list[str], gene_set_groups: list[dict[str, Any]] | None, obs_column: str, *,
                      transform: str | None = None, cell_indices: list[int] | None = None,
-                     groups: list[str] | None = None, **params: Any) -> dict[str, Any]:
+                     groups: list[str] | None = None, then_by: list[str] | None = None,
+                     **params: Any) -> dict[str, Any]:
         """Dot plot table for ``genes`` grouped by ``obs_column``, reading the
         same source the heatmap draws from (the lazily normalised copy under
         ``log1p``, else ``.X``) and dropping genes the gene mask hides.
@@ -7396,8 +7430,16 @@ class DataAdaptor:
         ``groups`` keeps only the cells with those labels, in that order;
         otherwise every label in the column's own order (sorted for a
         string column). ``group_ordering='cluster'`` (in ``params``) then
-        reorders them by profile similarity."""
+        reorders them by profile similarity.
+
+        ``then_by`` nests more label columns inside ``obs_column``: one
+        column of dots per combination that has cells (``category_levels``
+        gives each one's labels). The group pick, the colours and the
+        cluster ordering stay the first column's: clustering reorders its
+        groups on their own mean profiles and the nested ones travel with
+        them, so a cluster's samples are never scattered."""
         from skopia.dotplot import compute_dotplot  # noqa: PLC0415
+        from skopia.heatmap import GROUP_SEPARATOR, level_order, nested_codes  # noqa: PLC0415
         if obs_column not in self.adata.obs.columns:
             raise ValueError(f"Column '{obs_column}' not found in .obs")
         col = self.adata.obs[obs_column]
@@ -7405,6 +7447,7 @@ class DataAdaptor:
             raise ValueError(f"Column '{obs_column}' is not categorical (dtype: {col.dtype})")
         if transform not in (None, 'log1p'):
             raise ValueError("transform must be null or 'log1p'")
+        then_cols = self._then_by_columns(obs_column, then_by)
         var_index = self.adata.var.index
         known = [g for g in genes if g in var_index]
         visible, n_hidden = self._filter_to_visible(list(dict.fromkeys(known)))
@@ -7434,14 +7477,38 @@ class DataAdaptor:
             expr = X.toarray() if hasattr(X, 'toarray') else np.asarray(X)
         else:
             expr = np.zeros((len(cells), 0))
-        out = compute_dotplot(np.asarray(expr, dtype=np.float64), labels, kept, gene_set_groups,
-                              category_order=cats, **params)
+        expr = np.asarray(expr, dtype=np.float64)
+        levels = None
+        if then_cols:
+            first_order = cats if cats is not None else sorted(set(labels.tolist()))
+            ordering = params.get('group_ordering', 'as_given')
+            if ordering == 'cluster':
+                first_order = compute_dotplot(expr, labels, kept, gene_set_groups,
+                                              category_order=cats, **params)['categories']
+                params = {**params, 'group_ordering': 'as_given'}
+            nested = [self.adata.obs[c].astype(str).to_numpy()[cells] for c in then_cols]
+            combos, codes = nested_codes(
+                [labels, *nested],
+                [first_order, *(level_order(self.adata.obs[c], v) for c, v in zip(then_cols, nested))])
+            names = [GROUP_SEPARATOR.join(c) for c in combos]
+            # A cell outside the first column's groups keeps a label no column has.
+            labels = np.array([*names, ''], dtype=object)[codes]
+            out = compute_dotplot(expr, labels, kept, gene_set_groups, category_order=names, **params)
+            out['group_ordering'] = ordering
+            by_name = dict(zip(names, combos))
+            levels = [list(by_name[c]) for c in out['categories']]
+        else:
+            out = compute_dotplot(expr, labels, kept, gene_set_groups, category_order=cats, **params)
         colors = self._get_category_colors(obs_column)
         if colors is not None and all_cats is not None:
             by_cat = dict(zip(all_cats, colors))
-            out['category_colors'] = [by_cat.get(c) for c in out['categories']]
+            firsts = [lv[0] for lv in levels] if levels is not None else out['categories']
+            out['category_colors'] = [by_cat.get(c) for c in firsts]
         else:
             out['category_colors'] = None
+        out['category_levels'] = levels
+        out['then_by'] = list(then_cols)
+        out['group_levels'] = [obs_column, *then_cols]
         out['obs_column'] = obs_column
         out['n_genes_hidden'] = n_hidden
         out['transform'] = transform
@@ -7803,6 +7870,7 @@ class DataAdaptor:
                 return {'gene_sets': self._figure_gene_sets(sets), **block_order,
                         'marker_key': str(marker_key) if marker_key else None, 'marker_restrict': restrict,
                         'obs_column': obs_column, 'transform': transform, 'groups': groups,
+                        'then_by': self._figure_input_then_by(inputs, obs_column),
                         **self._figure_cell_inputs(inputs)}
             line_name = inputs.get('line_name') or None
             if line_name and line_name not in {l.get('name') for l in self.get_lines()}:
@@ -7814,7 +7882,8 @@ class DataAdaptor:
             return {'gene_sets': self._figure_gene_sets(sets), **block_order,
                     'marker_key': str(marker_key) if marker_key else None, 'marker_restrict': restrict,
                     'obs_column': obs_column, 'line_name': line_name, 'transform': transform,
-                    'groups': groups, **self._figure_cell_inputs(inputs)}
+                    'groups': groups, 'then_by': self._figure_input_then_by(inputs, obs_column),
+                    **self._figure_cell_inputs(inputs)}
         if kind == 'embedding_panels':
             emb = inputs.get('embedding')
             if not emb or emb not in self.adata.obsm:
@@ -8145,6 +8214,29 @@ class DataAdaptor:
             raise ValueError(f"inputs.groups: {unknown} are not labels of '{obs_column}'")
         return list(dict.fromkeys(groups))
 
+    def _figure_input_then_by(self, inputs: dict[str, Any], obs_column: str | None) -> list[str] | None:
+        """``inputs.then_by`` checked as the plot routes check it: label
+        columns to nest inside ``obs_column``, or None."""
+        then_by = inputs.get('then_by')
+        if then_by is None or then_by == []:
+            return None
+        if not isinstance(then_by, list) or not all(isinstance(c, str) for c in then_by):
+            raise ValueError('inputs.then_by must be a list of .obs column names, or null')
+        if not obs_column:
+            raise ValueError('inputs.then_by needs inputs.obs_column to nest its columns inside')
+        return self._then_by_columns(obs_column, then_by)
+
+    def _check_figure_then_by_present(self, inp: dict[str, Any]) -> list[str] | None:
+        """The figure's recorded nested columns, or FigureInputMissing when
+        one has since been deleted, renamed or converted to numbers."""
+        then_by = inp.get('then_by') or None
+        for name in then_by or []:
+            if name not in self.adata.obs.columns:
+                raise FigureInputMissing(f"Column '{name}' no longer exists; the figure cannot be drawn")
+            if self._obs_kind(self.adata.obs[name]) not in self._LABEL_KINDS:
+                raise FigureInputMissing(f"Column '{name}' no longer holds labels; the figure cannot be drawn")
+        return then_by
+
     def _check_figure_groups_present(self, inp: dict[str, Any]) -> list[str] | None:
         """The figure's recorded groups, or FigureInputMissing when a label
         has since gone from its column (renamed, merged, cells deleted)."""
@@ -8165,7 +8257,8 @@ class DataAdaptor:
                 restrict = inputs.get('marker_restrict') or None
                 parts.append(f"markers {inputs['marker_key']}" + (f" in {restrict['label']}" if restrict else ''))
             parts += [s['name'] for s in inputs['gene_sets'][:3]]
-            by = f" by {inputs['obs_column']}" if kind == 'expression_dotplot' else ''
+            by = (f" by {', '.join([inputs['obs_column'], *(inputs.get('then_by') or [])])}"
+                  if kind == 'expression_dotplot' else '')
             return f"{what}: {', '.join(parts)}{by}"
         if kind == 'embedding_panels':
             return f"Panels: {inputs['embedding']}"
@@ -8493,7 +8586,7 @@ class DataAdaptor:
             out['kind'] = kind
             return out
         if kind == 'expression_heatmap':
-            from skopia.heatmap import compute_heatmap_data  # noqa: PLC0415
+            from skopia.heatmap import CATEGORY_ORDERINGS, compute_heatmap_data  # noqa: PLC0415
             inp = record['inputs']
             # Everything named by the inputs must still exist: the heatmap code
             # falls back silently otherwise, and a wrong figure under the same
@@ -8503,6 +8596,7 @@ class DataAdaptor:
             if inp.get('obs_column') and inp['obs_column'] not in self.adata.obs.columns:
                 raise FigureInputMissing(f"Column '{inp['obs_column']}' no longer exists; the figure cannot be drawn")
             groups = self._check_figure_groups_present(inp)
+            then_by = self._check_figure_then_by_present(inp)
             self._check_heatmap_params(inp, params)
             self._check_marker_params(params)
             row_groups = self._figure_row_groups(record, params)
@@ -8521,6 +8615,8 @@ class DataAdaptor:
                 transform=inp.get('transform'), cell_indices=self._figure_cells(inp), groups=groups,
                 group_columns=bool(params.get('group_columns')),
                 scale_rows=bool(params.get('scale_rows', True)),
+                # Nothing to nest under an ordering that does not group the cells.
+                then_by=then_by if str(params.get('cell_ordering', 'category')) in CATEGORY_ORDERINGS else None,
                 **{k: params[k] for k in self._GENE_SET_SCORING_KEYS if k in params})
             out['figure_id'] = figure_id
             out['kind'] = kind
@@ -8557,6 +8653,7 @@ class DataAdaptor:
             if inp['obs_column'] not in self.adata.obs.columns:
                 raise FigureInputMissing(f"Column '{inp['obs_column']}' no longer exists; the figure cannot be drawn")
             groups = self._check_figure_groups_present(inp)
+            then_by = self._check_figure_then_by_present(inp)
             self._check_marker_params(params)
             self._check_dotplot_params(params)
             row_groups = self._figure_row_groups(record, params)
@@ -8565,7 +8662,7 @@ class DataAdaptor:
             genes = list(dict.fromkeys(g for s_ in row_groups for g in s_['genes']))
             out = self.dotplot_data(
                 genes, row_groups, inp['obs_column'], transform=inp.get('transform'), cell_indices=self._figure_cells(inp),
-                groups=groups,
+                groups=groups, then_by=then_by,
                 expression_cutoff=float(params.get('expression_cutoff') or 0.0), color_by=str(params.get('color_by', 'mean')),
                 standard_scale=str(params.get('standard_scale', 'none')), gene_ordering=str(params.get('gene_ordering', 'as_provided')),
                 group_ordering=str(params.get('group_ordering', 'as_given')))
@@ -11075,6 +11172,534 @@ class DataAdaptor:
                 'resolution': resolution, 'graph_key': graph_key})
         self._log_action('leiden', params, result, subset=cell_indices)
         return result
+
+    # =========================================================================
+    # Core clusters
+    # =========================================================================
+
+    def prepare_core_clusters(
+        self,
+        resolution_min: float = 0.5,
+        resolution_max: float = 1.0,
+        n_partitions: int = 10,
+        threshold: float = 0.9,
+        min_size: int = 30,
+        seed: int = 0,
+        key_added: str = 'core',
+        graph_key: str | None = None,
+        active_cell_indices: list[int] | None = None,
+        cell_subset: str | None = None,
+    ) -> tuple[Callable[..., dict[str, Any]], Callable[[dict[str, Any]], dict[str, Any]]]:
+        """Label only the cells whose cluster survives re-clustering; see
+        :mod:`skopia.core_clusters` for the method and where its defaults
+        came from.
+
+        Reads a connectivity graph the dataset already has and writes
+        ``obs[<key>]`` (``C1`` … by decreasing size, ``unassigned`` for the
+        cells left out and for cells outside the run) and
+        ``obs[<key>_stability]`` (NaN outside the run), plus a record in
+        ``uns['skopia_core_clusters']``.
+
+        Args:
+            key_added: label column. Left at ``core``, a non-default graph or
+                a named subset derives its own name (``core_spatial``,
+                ``core_<subset>``), as Leiden does.
+            graph_key: obsp connectivity graph; None uses the default graph,
+                or a named subset's own graph when it has one.
+            active_cell_indices: run on these cells only (the graph is sliced
+                to them).
+            cell_subset: a named subset; its results never land on the
+                dataset's own ``core``.
+        """
+        from skopia import core_clusters as cc  # noqa: PLC0415
+
+        cc._check(resolution_min, resolution_max, n_partitions, threshold, min_size)
+        cell_indices, subset_name = self._resolve_cell_scope(cell_subset, active_cell_indices)
+        if subset_name is not None and not graph_key:
+            own_graph = f'{subset_name}_connectivities'
+            if own_graph in self.adata.obsp:
+                graph_key = own_graph
+        if graph_key:
+            self._require_graph(graph_key)
+            source_graph = graph_key
+        else:
+            prereq = self.check_prerequisites('leiden')
+            if not prereq['satisfied']:
+                raise ValueError(
+                    "Core clusters reads a neighbor graph and this dataset has none: "
+                    "run Neighbors first.")
+            source_graph = self._default_graph_key()
+            if source_graph not in self.adata.obsp:
+                raise ValueError("Core clusters reads a neighbor graph: run Neighbors first.")
+
+        if not isinstance(key_added, str) or not key_added.strip():
+            raise ValueError("Column name must not be empty.")
+        if key_added != 'core':
+            name = key_added.strip()
+        elif subset_name is not None:
+            name = _subset_output_name('core', subset_name, graph_key)
+        else:
+            name = _default_output_name('core', graph_key)
+        score_col = f'{name}_stability'
+        subset = self._subset_owning_column(name) or self._subset_owning_column(score_col)
+        if subset is not None:
+            raise ValueError(
+                f"'{name}' would overwrite the membership column of saved subset '{subset}'; "
+                "choose another column name.")
+
+        # Snapshot the graph: the job must not see a Neighbors re-run.
+        graph = self.adata.obsp[source_graph].tocsr()
+        graph = graph[cell_indices][:, cell_indices] if cell_indices is not None else graph.copy()
+        n_obs = self.n_cells
+        params: dict[str, Any] = {
+            'resolution_min': float(resolution_min), 'resolution_max': float(resolution_max),
+            'n_partitions': int(n_partitions), 'threshold': float(threshold),
+            'min_size': int(min_size), 'seed': int(seed), 'key_added': name,
+        }
+        if graph_key:
+            params['graph_key'] = graph_key
+        if subset_name is not None:
+            params['cell_subset'] = subset_name
+
+        def compute_fn(report: Callable[[float, str], None] | None = None) -> dict[str, Any]:
+            return cc.core_clusters(
+                graph, resolution_min=float(resolution_min), resolution_max=float(resolution_max),
+                n_partitions=int(n_partitions), threshold=float(threshold), min_size=int(min_size),
+                seed=int(seed), report=report)
+
+        def apply_fn(result: dict[str, Any]) -> dict[str, Any]:
+            if self.n_cells != n_obs:
+                raise ValueError("The dataset's cells changed while core clusters ran; run it again.")
+            from datetime import datetime, timezone  # noqa: PLC0415
+
+            from skopia.cnv import CLONE_PALETTE  # noqa: PLC0415
+
+            where = np.arange(n_obs) if cell_indices is None else np.asarray(cell_indices)
+            names = [f'C{i + 1}' for i in range(int(result['n_cores']))]
+            labels = np.full(n_obs, 'unassigned', dtype=object)
+            got = result['labels']
+            labels[where[got >= 0]] = [names[k] for k in got[got >= 0]]
+            self.adata.obs[name] = pd.Categorical(labels, categories=names + ['unassigned'])
+            # Grey for the cells left out, so the cores read against them: the
+            # palette's own greys are skipped, or the eighth core looks unassigned.
+            palette = [c for c in CLONE_PALETTE if c not in ('#7f7f7f', '#c7c7c7')]
+            self.adata.uns[f'{name}_colors'] = (
+                [palette[i % len(palette)] for i in range(len(names))] + ['#808080'])
+            score = np.full(n_obs, np.nan, dtype=np.float64)
+            score[where] = result['score']
+            self.adata.obs[score_col] = score
+
+            cores = []
+            for row in result['cores']:
+                nearest = row['nearest']
+                cores.append({
+                    'name': names[row['core']],
+                    'n_cells': row['n_cells'],
+                    'mean_stability': row['mean_stability'],
+                    'nearest_name': names[nearest] if nearest is not None else None,
+                    'nearest_agreement': row['nearest_agreement'],
+                })
+            n_cells = int(result['n_cells'])
+            summary = {
+                'status': 'completed',
+                'key_added': name,
+                'score_column': score_col,
+                'graph_key': graph_key,
+                'n_cores': int(result['n_cores']),
+                'n_cells': n_cells,
+                'n_assigned': int(result['n_assigned']),
+                'fraction_assigned': (float(result['n_assigned']) / n_cells) if n_cells else 0.0,
+                'cores': cores,
+                'curve': result['curve'],
+                'resolutions': result['resolutions'],
+                'clusters_per_partition': result['clusters_per_partition'],
+            }
+            if subset_name is not None:
+                summary['cell_subset'] = subset_name
+            if n_cells and summary['fraction_assigned'] < 0.05:
+                # Usually the top resolution is past the data's structure:
+                # Leiden then splits homogeneous groups at random and no cell
+                # keeps its cluster from one partition to the next.
+                summary['note'] = (
+                    "Few cells are stable across these partitions. Lower the top resolution "
+                    "(the partitions had "
+                    f"{min(result['clusters_per_partition'])} to {max(result['clusters_per_partition'])} clusters) "
+                    "or the stability threshold.")
+            record = {
+                'key': name,
+                'created_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+                'params': params,
+                **{k: v for k, v in summary.items() if k not in ('status', 'key_added')},
+            }
+            store = self.adata.uns.get(CORE_UNS)
+            store = dict(store) if isinstance(store, Mapping) else {}
+            store[name] = json.dumps(record)
+            self.adata.uns[CORE_UNS] = store
+            if subset_name is not None:
+                self._subset_record_step(subset_name, 'core', name, {
+                    'threshold': float(threshold), 'graph_key': graph_key})
+            self._log_action('core_clusters', params, {
+                k: summary[k] for k in ('key_added', 'score_column', 'n_cores', 'n_cells', 'n_assigned')
+            }, subset=cell_indices)
+            return summary
+
+        return compute_fn, apply_fn
+
+    def core_cluster_results(self) -> list[dict[str, Any]]:
+        """Stored core-cluster runs whose label column still exists."""
+        store = self.adata.uns.get(CORE_UNS)
+        if not isinstance(store, Mapping):
+            return []
+        out = []
+        for key, raw in store.items():
+            if key not in self.adata.obs.columns:
+                continue
+            try:
+                rec = json.loads(raw) if isinstance(raw, str) else None
+            except ValueError:
+                rec = None
+            if isinstance(rec, dict):
+                out.append({**rec, 'key': str(key)})
+        return out
+
+    def _drop_core_clusters(self, key: str) -> list[str]:
+        """Remove a core-cluster run: labels, colours, stability column, record."""
+        dropped = []
+        store = self.adata.uns.get(CORE_UNS)
+        store = dict(store) if isinstance(store, Mapping) else {}
+        score_col = f'{key}_stability'
+        raw = store.pop(key, None)
+        if isinstance(raw, str):
+            try:
+                score_col = json.loads(raw).get('score_column') or score_col
+            except ValueError:
+                pass
+        for col in (key, score_col):
+            if col in self.adata.obs.columns:
+                del self.adata.obs[col]
+                dropped.append(col)
+        self.adata.uns.pop(f'{key}_colors', None)
+        if store:
+            self.adata.uns[CORE_UNS] = store
+        else:
+            self.adata.uns.pop(CORE_UNS, None)
+        return dropped
+
+    # =========================================================================
+    # Metacells
+    # =========================================================================
+
+    _LABEL_KINDS = ('categorical', 'string', 'boolean')
+
+    @staticmethod
+    def _integer_like(matrix: Any) -> bool:
+        """Whether a matrix holds whole numbers, judged on up to 200k of its
+        stored values (a normalized matrix fails on the first few)."""
+        data = matrix.data if hasattr(matrix, 'data') and hasattr(matrix, 'indptr') else np.asarray(matrix).ravel()
+        sample = np.asarray(data[:200_000], dtype=np.float64)
+        return bool(sample.size == 0 or np.all(np.mod(sample, 1) == 0))
+
+    def _counts_source(self) -> str | None:
+        """Where raw counts live: the ``counts`` layer, else ``X`` itself, else nowhere."""
+        if 'counts' in self.adata.layers and self._integer_like(self.adata.layers['counts']):
+            return 'counts'
+        if self._integer_like(self.adata.X):
+            return 'X'
+        return None
+
+    def _metacell_source(self, aggregation: str, layer: str | None) -> tuple[str, str]:
+        """(how, matrix name) a metacell run aggregates: 'sum' of raw counts
+        or 'mean' of the current matrix."""
+        if aggregation not in ('auto', 'sum', 'mean'):
+            raise ValueError(f"aggregation must be 'auto', 'sum' or 'mean', got {aggregation!r}")
+        if layer is not None and layer != 'X' and layer not in self.adata.layers:
+            raise ValueError(f"layer '{layer}' not found; available: X, {', '.join(self.adata.layers.keys()) or 'no layers'}")
+        counts = self._counts_source()
+        if aggregation == 'mean' or (aggregation == 'auto' and layer is None and counts is None):
+            return 'mean', layer or 'X'
+        name = layer or counts
+        matrix = None if name is None else (self.adata.X if name == 'X' else self.adata.layers[name])
+        if matrix is None or not self._integer_like(matrix):
+            if aggregation == 'auto':
+                return 'mean', layer or 'X'
+            raise ValueError(
+                "Sum aggregates raw counts, and " + (f"'{name}'" if name else "this dataset") +
+                " holds none (the values are not whole numbers). Name a counts layer, or aggregate by mean.")
+        return 'sum', name
+
+    def metacell_defaults(self, active_cell_indices: list[int] | None = None) -> dict[str, Any]:
+        """What the Metacells tool should start from for this dataset: the
+        suggested cells per metacell and its reason, the counts source, and
+        whether a graph exists."""
+        from skopia import metacells as mc  # noqa: PLC0415
+
+        cells = self._validate_cell_indices(active_cell_indices)
+        n = self.n_cells if cells is None else int(len(cells))
+        source = self._counts_source()
+        median = None
+        if source is not None:
+            matrix = self.adata.X if source == 'X' else self.adata.layers[source]
+            rows = matrix if cells is None else matrix[cells]
+            median = float(np.median(np.asarray(rows.sum(axis=1)).ravel()))
+        graph = self._default_graph_key()
+        return {
+            'n_cells': n,
+            'counts_source': source,
+            'aggregation': 'sum' if source is not None else 'mean',
+            'suggested': mc.suggest_gamma(n, median),
+            'has_graph': graph in self.adata.obsp,
+            'default_graph': graph if graph in self.adata.obsp else None,
+            'label_columns': [
+                str(c) for c in self.adata.obs.columns
+                if self._obs_kind(self.adata.obs[c]) in self._LABEL_KINDS
+                and not str(c).startswith(SUBSET_OBS_PREFIX)
+            ],
+        }
+
+    def _label_columns(self, names: list[str] | None, what: str) -> list[str]:
+        out = []
+        for name in names or []:
+            if name not in self.adata.obs.columns:
+                raise ValueError(f"{what}: column '{name}' not found in .obs")
+            if self._obs_kind(self.adata.obs[name]) not in self._LABEL_KINDS:
+                raise ValueError(f"{what}: '{name}' is not a label column (it holds numbers)")
+            if name not in out:
+                out.append(name)
+        return out
+
+    def prepare_metacells(
+        self,
+        mode: str = 'similarity',
+        gamma: float | None = None,
+        group_by: list[str] | None = None,
+        within: list[str] | None = None,
+        purity_columns: list[str] | None = None,
+        graph_key: str | None = None,
+        aggregation: str = 'auto',
+        layer: str | None = None,
+        key_added: str = 'metacell',
+        active_cell_indices: list[int] | None = None,
+        seed: int = 0,
+    ) -> tuple[Callable[..., dict[str, Any]], Callable[[dict[str, Any]], tuple[dict[str, Any], Any]]]:
+        """Group cells into metacells and build a dataset of their aggregated
+        profiles; see :mod:`skopia.metacells`.
+
+        Returns ``(compute_fn, finish)``. ``finish(result)`` writes the
+        membership to ``obs[key_added]`` of this dataset (the metacell's id,
+        NaN outside the cell mask) and returns ``(summary, metacells)``:
+        the second is a new AnnData for the caller to register as its own
+        dataset, since nothing computed on the cells applies to it.
+
+        Args:
+            mode: ``similarity`` (walktrap on a kNN graph, n / gamma groups)
+                or ``annotation`` (one metacell per combination of
+                ``group_by`` labels: a pseudobulk).
+            gamma: cells per metacell, ``similarity`` only. None takes
+                ``metacell_defaults()['suggested']``.
+            group_by: label columns, ``annotation`` only.
+            within: label columns no metacell may mix (per sample, per cell
+                type), ``similarity`` only.
+            purity_columns: label columns to report purity for (the share
+                of a metacell's cells carrying its majority label), besides
+                ``group_by`` / ``within``.
+            graph_key: obsp connectivity graph; None uses the default graph.
+            aggregation: ``sum`` of raw counts (the ``counts`` layer, else an
+                integer ``X``), ``mean`` of ``X`` as it stands, or ``auto``:
+                sum when raw counts exist, else mean.
+            layer: the matrix to aggregate, overriding that choice (``X`` or
+                a layer name).
+            active_cell_indices: only these cells are grouped.
+
+        The new dataset holds, per metacell: the aggregate in ``X`` (and in
+        ``layers['counts']`` for a sum), ``n_cells``, each label column's
+        majority label, each numeric column's mean over the member cells
+        (a boolean becomes the share of True), and the mean position in
+        every numeric ``.obsm``.
+        """
+        from skopia import metacells as mc  # noqa: PLC0415
+
+        if mode not in ('similarity', 'annotation'):
+            raise ValueError(f"mode must be 'similarity' or 'annotation', got {mode!r}")
+        cells = self._validate_cell_indices(active_cell_indices)
+        scope = np.arange(self.n_cells) if cells is None else np.asarray(cells)
+        how, matrix_name = self._metacell_source(aggregation, layer)
+        if not isinstance(key_added, str) or not key_added.strip():
+            raise ValueError("Column name must not be empty.")
+        key = key_added.strip()
+        if self._subset_owning_column(key) is not None:
+            raise ValueError(f"'{key}' is the membership column of a saved subset; choose another column name.")
+        purity_cols = self._label_columns(purity_columns, 'purity_columns')
+
+        gamma_source = None
+        graph = None
+        codes_within = None
+        label_arrays: list[np.ndarray] = []
+        label_orders: list[list[str] | None] = []
+        if mode == 'annotation':
+            group_cols = self._label_columns(group_by, 'group_by')
+            if not group_cols:
+                raise ValueError("group_by: name at least one label column to group the cells by.")
+            within_cols: list[str] = []
+            for name in group_cols:
+                col = self.adata.obs[name]
+                label_arrays.append(col.astype(str).to_numpy()[scope])
+                label_orders.append(
+                    [str(c) for c in col.cat.categories] if isinstance(col.dtype, pd.CategoricalDtype) else None)
+            gamma_used = None
+        else:
+            group_cols = []
+            within_cols = self._label_columns(within, 'within')
+            if graph_key:
+                self._require_graph(graph_key)
+                source_graph = graph_key
+            else:
+                source_graph = self._default_graph_key()
+                if source_graph not in self.adata.obsp:
+                    raise ValueError(
+                        "Grouping cells by similarity reads a neighbor graph and this dataset has none: "
+                        "run Neighbors first, or group by annotation.")
+            if gamma is None:
+                gamma_used = float(self.metacell_defaults(active_cell_indices)['suggested']['gamma'])
+                gamma_source = 'suggested'
+            else:
+                gamma_used = float(gamma)
+                gamma_source = 'given'
+            if not gamma_used > 1:
+                raise ValueError(f"gamma must be above 1 (cells per metacell), got {gamma_used}")
+            # Snapshot the graph: the job must not see a Neighbors re-run.
+            graph = self.adata.obsp[source_graph].tocsr()
+            graph = graph[scope][:, scope] if cells is not None else graph.copy()
+            if within_cols:
+                codes_within, _ = mc.partition_labels(
+                    [self.adata.obs[c].astype(str).to_numpy()[scope] for c in within_cols])
+
+        n_obs, n_vars = self.n_cells, self.n_genes
+        params: dict[str, Any] = {'mode': mode, 'aggregation': how, 'layer': matrix_name, 'key_added': key}
+        if mode == 'annotation':
+            params['group_by'] = group_cols
+        else:
+            params['gamma'] = int(gamma_used) if float(gamma_used).is_integer() else gamma_used
+            params['seed'] = int(seed)
+            if within_cols:
+                params['within'] = within_cols
+            if graph_key:
+                params['graph_key'] = graph_key
+        if purity_cols:
+            params['purity_columns'] = purity_cols
+
+        def compute_fn(report: Callable[[float, str], None] | None = None) -> dict[str, Any]:
+            if mode == 'annotation':
+                labels, combos = mc.partition_labels(label_arrays, label_orders)
+                return {'labels': labels, 'combos': combos}
+            labels = mc.partition_graph(graph, gamma_used, within=codes_within, seed=int(seed), report=report)
+            return {'labels': labels, 'combos': None}
+
+        def finish(result: dict[str, Any]) -> tuple[dict[str, Any], Any]:
+            if self.n_cells != n_obs or self.n_genes != n_vars:
+                raise ValueError("The dataset changed while the metacells were being built; run it again.")
+            from datetime import datetime, timezone  # noqa: PLC0415
+
+            from scipy.sparse import csr_matrix  # noqa: PLC0415
+
+            labels = np.asarray(result['labels'], dtype=np.int64)
+            n_meta = int(labels.max()) + 1
+            src = self.adata.X if matrix_name == 'X' else self.adata.layers[matrix_name]
+            rows = src[scope] if cells is not None else src
+            agg = csr_matrix(mc.aggregate(rows, labels, how), dtype=np.float32)
+
+            sizes = np.bincount(labels, minlength=n_meta)
+            combos = result['combos']
+            names = ([' | '.join(c) for c in combos] if combos is not None
+                     else [f'mc_{i}' for i in range(n_meta)])
+            obs = pd.DataFrame({'metacell_id': np.arange(n_meta), 'n_cells': sizes}, index=pd.Index(names))
+            want_purity = set(purity_cols) | set(within_cols) | set(group_cols)
+            purity: dict[str, float] = {}
+            colors: dict[str, list[str]] = {}
+            for name in self.adata.obs.columns:
+                name = str(name)
+                if name == key or name.startswith(SUBSET_OBS_PREFIX) or name in obs.columns:
+                    continue
+                col = self.adata.obs[name]
+                kind = self._obs_kind(col)
+                if kind in ('categorical', 'string'):
+                    cat = col if kind == 'categorical' else col.astype('category')
+                    cats = [str(c) for c in cat.cat.categories]
+                    # A column with a label per cell (barcodes) has no majority worth keeping.
+                    if kind == 'string' and len(cats) > max(50, n_meta):
+                        continue
+                    top, share = mc.majority(cat.cat.codes.to_numpy()[scope], labels, len(cats))
+                    obs[name] = pd.Categorical.from_codes(top, categories=cats)
+                    if name in want_purity:
+                        obs[f'{name}_purity'] = share
+                        purity[name] = float(np.nanmean(share))
+                    palette = self.adata.uns.get(f'{name}_colors')
+                    if kind == 'categorical' and palette is not None and len(palette) == len(cats):
+                        colors[name] = [str(c) for c in palette]
+                elif kind in ('boolean', 'integer', 'float'):
+                    vals = col.to_numpy(dtype=np.float64, na_value=np.nan)[scope]
+                    obs[name] = mc.group_means(vals, labels)
+                    if kind == 'boolean' and name in want_purity:
+                        share = np.maximum(obs[name].to_numpy(), 1 - obs[name].to_numpy())
+                        obs[f'{name}_purity'] = share
+                        purity[name] = float(np.nanmean(share))
+
+            metacells = anndata.AnnData(X=agg, obs=obs, var=self.adata.var.copy())
+            if how == 'sum':
+                metacells.layers['counts'] = agg.copy()
+            registry = self.adata.uns.get('skopia_score_matrices')
+            carried: dict[str, Any] = {}
+            for okey in self.adata.obsm.keys():
+                arr = self.adata.obsm[okey]
+                if not isinstance(arr, np.ndarray) or arr.ndim != 2 or arr.dtype.kind not in 'fiu':
+                    continue
+                metacells.obsm[str(okey)] = mc.group_means(arr[scope], labels).astype(np.float32)
+                if isinstance(registry, Mapping) and okey in registry:
+                    carried[str(okey)] = self._plain(registry[okey])
+            if carried:
+                metacells.uns['skopia_score_matrices'] = carried
+            for name, palette in colors.items():
+                metacells.uns[f'{name}_colors'] = palette
+            record = {
+                'source': self.filepath.name, 'mode': mode, 'aggregation': how, 'source_matrix': matrix_name,
+                'n_source_cells': int(len(scope)), 'key_added': key,
+                'created_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+            }
+            if mode == 'annotation':
+                record['group_by'] = list(group_cols)
+            else:
+                record['gamma'] = params['gamma']
+                record['graph'] = source_graph
+                if within_cols:
+                    record['within'] = list(within_cols)
+            metacells.uns['skopia_metacells'] = record
+
+            membership = np.full(n_obs, np.nan, dtype=np.float64)
+            membership[scope] = labels
+            self.adata.obs[key] = membership
+
+            summary: dict[str, Any] = {
+                'status': 'completed',
+                'mode': mode,
+                'key_added': key,
+                'n_metacells': n_meta,
+                'n_cells': int(len(scope)),
+                'gamma': params.get('gamma'),
+                'gamma_source': gamma_source,
+                'group_by': list(group_cols) or None,
+                'within': list(within_cols) or None,
+                'aggregation': how,
+                'source_matrix': matrix_name,
+                'sizes': mc.size_summary(labels),
+                'purity': purity,
+            }
+            if how == 'sum':
+                summary['median_counts'] = float(np.median(np.asarray(agg.sum(axis=1)).ravel()))
+            self._log_action('metacells', params, {
+                k: summary[k] for k in ('n_metacells', 'n_cells', 'key_added', 'aggregation', 'source_matrix')
+            }, subset=cells)
+            return summary, metacells
+
+        return compute_fn, finish
 
     # =========================================================================
     # Diffusion maps and pseudotime

@@ -4,10 +4,10 @@
  *  a matrix of genes × bins is tens of thousands of cells — so a saved
  *  figure of this kind exports as PNG. */
 
-import { useState, useEffect, useRef, useCallback, forwardRef } from 'react'
+import { useState, useEffect, useMemo, useRef, useCallback, forwardRef } from 'react'
 import { FloatingPanel } from '../PlotLegends'
-import { fitRotatedLabel, rotatedLabelFits } from '../../lib/stackedBars'
-import { heatmapCellWidth, heatmapScale } from '../../lib/heatmapGroups'
+import { fitRotatedLabel, groupLabelPlacement } from '../../lib/stackedBars'
+import { heatmapCellWidth, heatmapScale, innerGroupLabel, nestedGroupSpans } from '../../lib/heatmapGroups'
 import type { ExpressionHeatmapData } from '../../lib/figures'
 
 export const HEATMAP_LEGEND_GRADIENT = ['rgb(68,1,84)', 'rgb(59,82,139)', 'rgb(33,145,140)', 'rgb(94,201,98)', 'rgb(253,231,37)']
@@ -88,6 +88,9 @@ const GROUP_BAR_WIDTH = 8
 // this band's diagonal, so the height is what decides how much of a name fits.
 const COL_LABEL_HEIGHT = 72
 const LABEL_CHAR_PX = 5.6
+// Under the rotated labels, one line per outer grouping column when the
+// cells are grouped by several: a bracket over the groups it spans, and its label.
+const TIER_HEIGHT = 20
 const ROW_HEIGHT = 16
 
 export interface ExpressionHeatmapFigureProps {
@@ -144,7 +147,8 @@ export const ExpressionHeatmapFigure = forwardRef<HTMLCanvasElement, ExpressionH
   const cellWidth = heatmapCellWidth(availableWidth, nCols, Boolean(data.group_columns))
   const heatmapWidth = cellWidth * nCols
   const canvasLogicalWidth = groupBarOffset + heatmapWidth
-  const canvasLogicalHeight = nRows * ROW_HEIGHT + COL_LABEL_HEIGHT
+  const tiers = useMemo(() => nestedGroupSpans(data.column_groups), [data.column_groups])
+  const canvasLogicalHeight = nRows * ROW_HEIGHT + COL_LABEL_HEIGHT + tiers.length * TIER_HEIGHT
 
   // Draw
   useEffect(() => {
@@ -234,13 +238,16 @@ export const ExpressionHeatmapFigure = forwardRef<HTMLCanvasElement, ExpressionH
       // heatmap had thirty clusters — and drew them running up over the matrix.
       const labelRoomPx = COL_LABEL_HEIGHT * Math.SQRT2 - 10
 
-      for (const grp of data.column_groups) {
+      // Nested groups: a full line only where the outermost label changes,
+      // a faint one between the groups inside it.
+      const outerStarts = tiers.length ? new Set(tiers[0].map((s) => s.first)) : null
+      for (const [gi, grp] of data.column_groups.entries()) {
         const x = groupBarOffset + grp.start * cellWidth
         const w = grp.size * cellWidth
 
         // Group separator line
         if (grp.start > 0) {
-          ctx.strokeStyle = '#888'
+          ctx.strokeStyle = !outerStarts || outerStarts.has(gi) ? '#888' : 'rgba(136, 136, 136, 0.4)'
           ctx.lineWidth = 1
           ctx.beginPath()
           ctx.moveTo(x, 0)
@@ -248,10 +255,16 @@ export const ExpressionHeatmapFigure = forwardRef<HTMLCanvasElement, ExpressionH
           ctx.stroke()
         }
 
-        // A group too narrow to hold a line of text would have its neighbour's
-        // label written across it. The separator line still marks it.
-        if (!rotatedLabelFits(w, 11)) continue
-        const labelText = fitRotatedLabel(grp.name, labelRoomPx, LABEL_CHAR_PX)
+        // A group too narrow for the diagonal gets its label upright, and one
+        // too narrow for that would have its neighbour's label written across
+        // it: the separator line still marks it.
+        const place = groupLabelPlacement(w, 11)
+        if (!place) continue
+        const upright = place.angle === 'vertical'
+        const labelText = fitRotatedLabel(
+          innerGroupLabel(grp),
+          upright ? COL_LABEL_HEIGHT - 8 : labelRoomPx,
+          LABEL_CHAR_PX * (place.fontPx / 10))
         if (!labelText) continue
 
         // Right-aligned so the name *ends* at its own group's centre and runs
@@ -259,7 +272,8 @@ export const ExpressionHeatmapFigure = forwardRef<HTMLCanvasElement, ExpressionH
         // ran up-right, over the matrix and across the next group's label.
         ctx.save()
         ctx.translate(x + w / 2, labelY)
-        ctx.rotate(-Math.PI / 4)
+        ctx.font = `${place.fontPx}px sans-serif`
+        ctx.rotate(upright ? -Math.PI / 2 : -Math.PI / 4)
         ctx.textAlign = 'right'
         ctx.textBaseline = 'middle'
         // A thin dark halo keeps the name readable wherever it crosses.
@@ -270,10 +284,32 @@ export const ExpressionHeatmapFigure = forwardRef<HTMLCanvasElement, ExpressionH
         ctx.fillText(labelText, 0, 0)
         ctx.restore()
       }
+      // Outer tiers, the outermost column lowest.
+      tiers.forEach((spans, d) => {
+        const y = nRows * ROW_HEIGHT + COL_LABEL_HEIGHT + (tiers.length - 1 - d) * TIER_HEIGHT
+        for (const span of spans) {
+          const x = groupBarOffset + span.start * cellWidth
+          const w = span.size * cellWidth
+          ctx.strokeStyle = '#888'
+          ctx.lineWidth = 1
+          ctx.beginPath()
+          ctx.moveTo(x + 2, y + 5)
+          ctx.lineTo(x + 2, y + 2)
+          ctx.lineTo(x + w - 2, y + 2)
+          ctx.lineTo(x + w - 2, y + 5)
+          ctx.stroke()
+          const text = fitRotatedLabel(span.label, w - 4, LABEL_CHAR_PX)
+          if (!text) continue
+          ctx.fillStyle = '#ccc'
+          ctx.textAlign = 'center'
+          ctx.textBaseline = 'top'
+          ctx.fillText(text, x + w / 2, y + 7)
+        }
+      })
       ctx.textAlign = 'left'
       ctx.textBaseline = 'alphabetic'
     }
-  }, [data, hoveredRow, nRows, nCols, canvasLogicalWidth, canvasLogicalHeight, cellWidth, heatmapWidth, groupBarOffset, hasGroups, uniqueGroups])
+  }, [data, tiers, hoveredRow, nRows, nCols, canvasLogicalWidth, canvasLogicalHeight, cellWidth, heatmapWidth, groupBarOffset, hasGroups, uniqueGroups])
 
   const handleMouseMove = useCallback((e: React.MouseEvent) => {
     const canvas = canvasRef.current

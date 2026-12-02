@@ -538,6 +538,66 @@ def merge_spots(request: MergeSpotsRequest, dataset: str | None = Query(None)):
     return {"slot": request.slot, **stats, **new_adaptor.get_schema()}
 
 
+class MetacellDefaultsRequest(BaseModel):
+    active_cell_indices: list[int] | None = None
+
+
+@router.post("/metacells/defaults")
+def metacell_defaults(request: MetacellDefaultsRequest, dataset: str | None = Query(None)):
+    """Suggested cells per metacell (and why), the counts source, the label columns."""
+    adaptor = get_adaptor(dataset)
+    try:
+        return adaptor.metacell_defaults(request.active_cell_indices)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+class MetacellsRequest(BaseModel):
+    """Group cells into metacells and load their aggregated profiles as a new dataset."""
+    mode: str = 'similarity'          # 'similarity' | 'annotation'
+    gamma: float | None = None        # cells per metacell; None takes the suggestion
+    group_by: list[str] | None = None
+    within: list[str] | None = None
+    purity_columns: list[str] | None = None
+    graph_key: str | None = None
+    aggregation: str = 'auto'         # 'auto' | 'sum' | 'mean'
+    layer: str | None = None
+    key_added: str = 'metacell'
+    active_cell_indices: list[int] | None = None
+    seed: int = 0
+    slot: str | None = None
+
+
+@router.post("/metacells", status_code=202)
+def run_metacells(request: MetacellsRequest, dataset: str | None = Query(None)):
+    """Build metacells (background task). The result is a new dataset in
+    ``slot``, as /spots/merge and /combine make one; the source dataset gains
+    only the membership column."""
+    adaptor = get_adaptor(dataset)
+    if not request.slot:
+        raise HTTPException(status_code=400, detail="Name the slot to load the metacell dataset into.")
+    slot = request.slot
+    try:
+        compute_fn, finish = adaptor.prepare_metacells(**request.model_dump(exclude={'slot'}))
+    except HTTPException:
+        raise
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    def apply_fn(result: dict[str, Any]) -> dict[str, Any]:
+        summary, metacells = finish(result)
+        virtual_path = Path(f"{adaptor.filepath.stem}_metacells.h5ad")
+        new_adaptor = DataAdaptor(virtual_path, adata=metacells)
+        new_adaptor.filepath = virtual_path
+        set_adaptor(new_adaptor, slot=slot)
+        return {"slot": slot, "metacells": summary, **new_adaptor.get_schema()}
+
+    task_id = task_manager.submit(compute_fn, apply_fn)
+    return {"task_id": task_id, "status": "running"}
+
+
 @router.get("/datasets")
 def get_datasets():
     """List all loaded dataset slots with basic info."""
@@ -2389,6 +2449,7 @@ class HeatmapRequest(BaseModel):
     gene_set_aggregation: str = "mean"             # mean | median | sum | max
     group_columns: bool = False                    # one column per group of a category ordering (mean of its cells)
     scale_rows: bool = True                        # False: the values themselves on one scale (value_range)
+    then_by: list[str] | None = None               # label columns nested inside obs_column, in this order
 
 
 @router.post("/heatmap/data")
@@ -2423,6 +2484,7 @@ def get_heatmap_data(request: HeatmapRequest, dataset: str | None = Query(None))
             gene_set_aggregation=request.gene_set_aggregation,
             group_columns=request.group_columns,
             scale_rows=request.scale_rows,
+            then_by=request.then_by,
         )
     except KeyError as e:
         raise HTTPException(status_code=404, detail=str(e))
@@ -2444,6 +2506,7 @@ class DotplotRequest(BaseModel):
     gene_ordering: str = "as_provided"
     groups: list[str] | None = None       # labels to show, in this order; null = all
     group_ordering: str = "as_given"      # as_given | cluster
+    then_by: list[str] | None = None      # label columns nested inside obs_column, in this order
 
 
 @router.post("/dotplot/data")
@@ -2456,6 +2519,7 @@ def get_dotplot_data(request: DotplotRequest, dataset: str | None = Query(None))
         return adaptor.dotplot_data(
             genes, gene_set_groups, request.obs_column,
             transform=request.transform, cell_indices=request.cell_indices, groups=request.groups,
+            then_by=request.then_by,
             expression_cutoff=request.expression_cutoff, color_by=request.color_by,
             standard_scale=request.standard_scale, gene_ordering=request.gene_ordering,
             group_ordering=request.group_ordering,
@@ -3717,6 +3781,45 @@ def run_leiden(request: LeidenRequest, dataset: str | None = Query(None)):
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+class CoreClustersRequest(BaseModel):
+    resolution_min: float = 0.5
+    resolution_max: float = 1.0
+    n_partitions: int = 10
+    threshold: float = 0.9
+    min_size: int = 30
+    seed: int = 0
+    key_added: str = 'core'
+    graph_key: str | None = None
+    active_cell_indices: list[int] | None = None
+    #: A named cell subset: labels go to core_<name>, 'unassigned' outside.
+    cell_subset: str | None = None
+
+
+@router.post("/scanpy/core_clusters", status_code=202)
+def run_core_clusters(request: CoreClustersRequest, dataset: str | None = Query(None)):
+    """Core clusters: label only the cells an ensemble of Leiden partitions
+    agrees on (background task; one progress step per partition)."""
+    adaptor = get_adaptor(dataset)
+    try:
+        compute_fn, apply_fn = adaptor.prepare_core_clusters(**request.model_dump())
+        task_id = task_manager.submit(compute_fn, apply_fn)
+        return {"task_id": task_id, "status": "running"}
+    except HTTPException:
+        raise
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/scanpy/core_clusters/results")
+def core_cluster_results(dataset: str | None = Query(None)):
+    """Stored core-cluster runs (parameters, per-core table, threshold curve)."""
+    return {"results": get_adaptor(dataset).core_cluster_results()}
 
 
 class DiffmapRequest(BaseModel):

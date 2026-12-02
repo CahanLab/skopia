@@ -298,6 +298,27 @@ method's idea but changes part of it; the entry says which part.
   Reimplemented: the preranked running-sum test with a gene-permutation null
   split by sign. Used for: GSEA ([Enrichment](guide/genes/enrichment.md)).
   The same paper introduced MSigDB ([Gene set collections](#gene-set-collections)).
+- <a id="pons2006"></a>Pons P, Latapy M. 2006. Computing communities in large
+  networks using random walks. *J Graph Algorithms Appl* 10:191-218.
+  <https://doi.org/10.7155/jgaa.00124><br>
+  Walktrap, run through igraph ([Csárdi & Nepusz 2006](#csardi2006)). Used
+  for: grouping cells into [Metacells](guide/analyze/metacells.md) by
+  similarity.
+- <a id="bilous2022"></a>Bilous M, Tran L, Cianciaruso C, et al. 2022.
+  Metacells untangle large and complex single-cell transcriptome networks.
+  *BMC Bioinformatics* 23:336. <https://doi.org/10.1186/s12859-022-04861-1><br>
+  SuperCell. Reimplemented: walktrap on the kNN graph cut at n / gamma
+  groups, with the optional per-label constraint; Skopia runs it on the graph
+  the dataset already has and cuts very large graphs into Leiden blocks
+  instead of sampling cells. Used for: [Metacells](guide/analyze/metacells.md).
+- <a id="tseng2005"></a>Tseng GC, Wong WH. 2005. Tight clustering: a
+  resampling-based approach for identifying stable and tight patterns in
+  data. *Biometrics* 61:10-16.
+  <https://doi.org/10.1111/j.0006-341X.2005.031032.x><br>
+  Adapted: the idea of keeping only the points whose cluster survives
+  resampling and leaving the rest unassigned, carried out with an ensemble of
+  Leiden partitions on the kNN graph. Used for:
+  [Core clusters](guide/analyze/core-clusters.md).
 - <a id="tirosh2016"></a>Tirosh I, Izar B, Prakadan SM, et al. 2016.
   Dissecting the multicellular ecosystem of metastatic melanoma by single-cell
   RNA-seq. *Science* 352:189-196. <https://doi.org/10.1126/science.aad0501><br>
@@ -320,10 +341,25 @@ method's idea but changes part of it; the entry says which part.
 Works that informed a default or a design choice without being a method
 Skopia runs.
 
+- <a id="baran2019"></a>Baran Y, Bercovich A, Sebe-Pedros A, et al. 2019.
+  MetaCell: analysis of single-cell RNA-seq data using K-nn graph partitions.
+  *Genome Biol* 20:206. <https://doi.org/10.1186/s13059-019-1812-2><br>
+  Cited for: the metacell concept ([Metacells](guide/analyze/metacells.md)).
 - <a id="batson2019"></a>Batson J, Royer L, Webber J. 2019. Molecular
   cross-validation for single-cell RNA-seq. *bioRxiv* 786269.
   <https://doi.org/10.1101/786269><br>
   Cited for: the normalization recommendation in [Preprocess](guide/analyze/preprocess.md).
+- <a id="benkiki2022"></a>Ben-Kiki O, Bercovich A, Lifshitz A, Tanay A. 2022.
+  Metacell-2: a divide-and-conquer metacell algorithm for scalable scRNA-seq
+  analysis. *Genome Biol* 23:100. <https://doi.org/10.1186/s13059-022-02667-1><br>
+  Cited for: the target of 160,000 counts per metacell behind the suggested
+  cells per metacell ([Metacells](guide/analyze/metacells.md)).
+- <a id="bilous2024"></a>Bilous M, Hérault L, Gabriel AA, et al. 2024. Building
+  and analyzing metacells in single-cell genomics data. *Mol Syst Biol*
+  20:744-766. <https://doi.org/10.1038/s44320-024-00045-6><br>
+  Cited for: the range of cells per metacell, summing raw counts, building
+  metacells per sample or annotation, and not choosing the graining by a
+  clustering score ([Metacells](guide/analyze/metacells.md)).
 - <a id="debruine2021"></a>DeBruine ZJ, Pospisilik JA, Triche TJ. 2021. Fast
   and interpretable non-negative matrix factorization for atlas-scale single
   cell data. *bioRxiv*. <https://doi.org/10.1101/2021.09.01.458620><br>
@@ -340,6 +376,12 @@ Skopia runs.
   Cited for: QC thresholds and the default of not scaling before PCA
   ([Preprocess](guide/analyze/preprocess.md),
   [PCA, neighbors, UMAP, Leiden](guide/analyze/cell-analysis.md)).
+- <a id="persad2023"></a>Persad S, Choo ZN, Dien C, et al. 2023. SEACells
+  infers transcriptional and epigenomic cellular states from single-cell
+  genomics data. *Nat Biotechnol* 41:1746-1757.
+  <https://doi.org/10.1038/s41587-023-01716-9><br>
+  Cited as an alternative metacell method in
+  [Metacells](guide/analyze/metacells.md).
 - <a id="rousseeuw1987"></a>Rousseeuw PJ. 1987. Silhouettes: a graphical aid
   to the interpretation and validation of cluster analysis. *J Comput Appl
   Math* 20:53-65. <https://doi.org/10.1016/0377-0427(87)90125-7><br>
@@ -350,6 +392,16 @@ Skopia runs.
   <https://doi.org/10.1038/s41467-025-62359-9><br>
   The ground truth and metrics Skopia's CNV defaults were tuned on
   ([Copy-number inference](guide/analyze/cnv.md)).
+- <a id="tasic2016"></a>Tasic B, Menon V, Nguyen TN, et al. 2016. Adult mouse
+  cortical cell taxonomy revealed by single cell transcriptomics. *Nat
+  Neurosci* 19:335-346. <https://doi.org/10.1038/nn.4216><br>
+  Cited for: core and intermediate cells, the precedent for
+  [Core clusters](guide/analyze/core-clusters.md).
+- <a id="tasic2018"></a>Tasic B, Yao Z, Graybuck LT, et al. 2018. Shared and
+  distinct transcriptomic cell types across neocortical areas. *Nature*
+  563:72-78. <https://doi.org/10.1038/s41586-018-0654-5><br>
+  Cited with [Tasic et al. 2016](#tasic2016) in
+  [Core clusters](guide/analyze/core-clusters.md).
 - <a id="vandenbrink2017"></a>van den Brink SC, Sage F, Vértesy Á, et al.
   2017. Single-cell sequencing reveals dissociation-induced gene expression in
   tissue subpopulations. *Nat Methods* 14:935-936.

@@ -125,3 +125,22 @@ export function fitRotatedLabel(text: string, maxPx: number, charPx: number): st
 export function rotatedLabelFits(groupWidthPx: number, lineHeightPx: number): boolean {
   return groupWidthPx / Math.SQRT2 >= lineHeightPx
 }
+
+/** Smallest column an upright label is drawn under, and the font it gets
+ * there. Below this neighbouring names touch. */
+const UPRIGHT_MIN_PX = 8
+
+/** How a group's label is drawn under a column of `groupWidthPx`: on the 45°
+ * diagonal where that fits, upright where only that does, not at all under a
+ * sliver. Upright text needs the column to be one line high, not root two
+ * lines, which is what keeps the innermost label of a plot grouped by several
+ * columns (cluster, then sample) when its thirty columns are 8 to 15 px wide. */
+export function groupLabelPlacement(
+  groupWidthPx: number,
+  lineHeightPx: number,
+): { angle: 'diagonal' | 'vertical'; fontPx: number } | null {
+  if (rotatedLabelFits(groupWidthPx, lineHeightPx)) return { angle: 'diagonal', fontPx: 10 }
+  if (groupWidthPx >= lineHeightPx) return { angle: 'vertical', fontPx: 10 }
+  if (groupWidthPx >= UPRIGHT_MIN_PX) return { angle: 'vertical', fontPx: 8 }
+  return null
+}

@@ -12,7 +12,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useStore, HeatmapConfig } from '../store'
 import { useDataActions, appendDataset, createFigure, fetchDotplotData } from '../hooks/useData'
-import { heatmapFigureFromConfig, dotplotFigureFromConfig, heatmapGroupsFor, groupColumnsFor, scaleRowsFor } from '../lib/figures'
+import { heatmapFigureFromConfig, dotplotFigureFromConfig, heatmapGroupsFor, groupColumnsFor, scaleRowsFor, thenByFor } from '../lib/figures'
 import { heatmapCellScope } from '../lib/heatmapCells'
 import { markerSummary, normalizeHeatmapConfig, rowsFromConfig } from '../lib/markerSelection'
 import { DEFAULT_GENE_SET_SCORING, scoringParams, scoringSummary } from '../lib/geneSetScoring'
@@ -135,6 +135,7 @@ export default function HeatmapView() {
           gene_ordering: d.geneOrdering,
           groups: d.groups && d.groups.length ? d.groups : null,
           group_ordering: d.groupOrdering,
+          then_by: thenByFor(config),
         }, activeSlot)
         if (seq !== requestSeq.current) return
         setData(null)
@@ -160,6 +161,7 @@ export default function HeatmapView() {
           transform,
           cell_indices: cellIndices,
           groups: heatmapGroupsFor(config),
+          then_by: thenByFor(config),
         }),
       })
 
@@ -256,7 +258,7 @@ export default function HeatmapView() {
         <span style={hmStyles.info}>
           {isDotplot && dotData ? (
             <>
-              {dotData.genes.length} genes &times; {dotData.categories.length} groups of {dotData.obs_column} ({dotData.n_cells.toLocaleString()} cells)
+              {dotData.genes.length} genes &times; {dotData.categories.length} groups of {(dotData.group_levels ?? [dotData.obs_column]).join(' × ')} ({dotData.n_cells.toLocaleString()} cells)
             </>
           ) : data ? (
             <>

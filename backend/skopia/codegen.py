@@ -508,6 +508,17 @@ def _code_diffmap(step: Step) -> list[str]:
     return [f'{ADAPTOR}.run_diffmap({args.lstrip(", ")})']
 
 
+def _code_metacells(step: Step) -> list[str]:
+    """prepare_metacells hands back (compute, finish); finish returns the
+    summary and the metacell AnnData, which the session loaded as a new
+    dataset. Steps recorded on that dataset are in its own record."""
+    args = (_splat(step.params) + _selection_arg(step)).lstrip(', ')
+    return [
+        f'_compute, _finish = {ADAPTOR}.prepare_metacells({args})',
+        '_metacell_summary, adata_metacells = _finish(_compute())',
+    ]
+
+
 def _code_convert_obs_column(step: Step) -> list[str]:
     """The pandas expression convert_obs_column applies, per target type."""
     p, r = step.params, step.result
@@ -701,6 +712,33 @@ REGISTRY: dict[str, ActionSpec] = {
             + (f" over `{p['graph_key']}`" if p.get('graph_key') else '')
             + f" → {_n(r.get('n_clusters'))} clusters in "
             f"`.obs['{p.get('key_added', 'leiden')}']`."
+        ),
+    ),
+
+    'core_clusters': ActionSpec(
+        label='Core clusters', fidelity=SKOPIA, imports=SKOPIA_API,
+        code=_two_phase_on_selection('prepare_core_clusters'), replays_selection=True,
+        summary=lambda p, r: (
+            f"Core clusters: {_n(p.get('n_partitions'))} Leiden partitions at resolutions "
+            f"{p.get('resolution_min')} to {p.get('resolution_max')}"
+            + (f" over `{p['graph_key']}`" if p.get('graph_key') else '')
+            + f", cells with stability ≥ {p.get('threshold')} kept → {_n(r.get('n_cores'))} cores holding "
+            f"{_n(r.get('n_assigned'))} of {_n(r.get('n_cells'))} cells in `.obs['{r.get('key_added')}']` "
+            f"(stability in `.obs['{r.get('score_column')}']`)."
+        ),
+    ),
+
+    'metacells': ActionSpec(
+        label='Metacells', fidelity=SKOPIA, imports=SKOPIA_API,
+        code=_code_metacells, replays_selection=True,
+        summary=lambda p, r: (
+            (f"Metacells by annotation ({', '.join(p.get('group_by') or [])})" if p.get('mode') == 'annotation'
+             else f"Metacells by similarity (gamma {_n(p.get('gamma'))}"
+             + (f", within {', '.join(p['within'])}" if p.get('within') else '')
+             + (f", over `{p['graph_key']}`" if p.get('graph_key') else '') + ')')
+            + f": {_n(r.get('n_cells'))} cells → {_n(r.get('n_metacells'))} metacells, "
+            f"{r.get('aggregation')} of `{r.get('source_matrix')}`; membership in `.obs['{r.get('key_added')}']`. "
+            "The metacells are a new dataset (`adata_metacells` in the code)."
         ),
     ),
 

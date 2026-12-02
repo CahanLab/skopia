@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { orderBars, stackBar, fitRotatedLabel, rotatedLabelFits, type Crosstab } from './stackedBars'
+import { orderBars, stackBar, fitRotatedLabel, groupLabelPlacement, rotatedLabelFits, type Crosstab } from './stackedBars'
 
 // Three clusters split two ways. Cluster '1' is the small one; cluster '2' is
 // entirely distal.
@@ -141,5 +141,26 @@ describe('rotatedLabelFits', () => {
     const need = 11 * Math.SQRT2
     expect(rotatedLabelFits(need + 0.1, 11)).toBe(true)
     expect(rotatedLabelFits(need - 0.1, 11)).toBe(false)
+  })
+})
+
+describe('groupLabelPlacement', () => {
+  // A plot grouped by cluster and then sample easily has thirty columns of
+  // 8 to 15 px: too narrow for a diagonal label, and the innermost label is
+  // the only place the sample is named.
+  it('keeps the diagonal label where it fits', () => {
+    expect(groupLabelPlacement(32, 11)).toEqual({ angle: 'diagonal', fontPx: 10 })
+  })
+
+  it('stands the label upright in a column too narrow for the diagonal', () => {
+    expect(groupLabelPlacement(12, 11)).toEqual({ angle: 'vertical', fontPx: 10 })
+  })
+
+  it('shrinks an upright label slightly rather than dropping it', () => {
+    expect(groupLabelPlacement(9, 11)).toEqual({ angle: 'vertical', fontPx: 8 })
+  })
+
+  it('leaves a sliver unlabelled', () => {
+    expect(groupLabelPlacement(7.9, 11)).toBeNull()
   })
 })

@@ -4,6 +4,7 @@ import { useStore, ScanpyActionRecord, PCASubsetSummary, userConfigGet } from '.
 import TaskProgress from './TaskProgress'
 import { appendDataset, pollTask, cancelTask, runDiffExp, fetchGeneMask, usePcaLoadings, fetchPcaSubsets, createPcaSubset, deletePcaSubset, createCellSubset, refreshCellSubsets } from '../hooks/useData'
 import { SUBSET_SCOPED_OPS, scopedOutput, suggestSubsetName, isUsableSubsetName, sanitizeSubsetName, indicesFromMask, subsetGraphKey, subsetPcaKey } from '../lib/cellSubsets'
+import { coreClustersMessage, type CoreClustersResult } from '../lib/coreClusters'
 import { pcSourceOptions } from '../lib/pcaSubsets'
 import { defaultGraphKey } from '../lib/graphChoice'
 import { FilterCellsQcPanel, FilterCellsDistributions } from './FilterCellsQcPanel'
@@ -199,7 +200,9 @@ interface CategoryDef {
 // Scanpy function definitions organized by category
 // Operations that run on a chosen kNN graph and name their output after it
 // (X_umap_spatial, leiden_spatial, X_diffmap_spatial).
-const GRAPH_NAMED_OPS: ReadonlySet<string> = new Set(['umap', 'leiden', 'diffmap'])
+const GRAPH_NAMED_OPS: ReadonlySet<string> = new Set(['umap', 'leiden', 'diffmap', 'core_clusters'])
+// Label columns that start at their base name rather than blank.
+const LABEL_BASE: Readonly<Record<string, string>> = { leiden: 'leiden', core_clusters: 'core' }
 
 const SCANPY_FUNCTIONS: Record<string, CategoryDef> = {
   preprocessing: {
@@ -339,6 +342,20 @@ const SCANPY_FUNCTIONS: Record<string, CategoryDef> = {
           { name: 'key_added', label: 'Column name', type: 'text', default: 'leiden', description: 'Name for cluster labels' },
         ],
       },
+      core_clusters: {
+        label: 'Core clusters',
+        description: 'Label only the cells whose cluster survives re-clustering, and leave the rest unassigned. Leiden runs several times over a range of resolutions with different seeds; each cell is scored by how reliably it stays inside its cluster (stability, 0 to 1), and the stable cells that remain connected form the cores. For populations with continuous structure, where Leiden boundaries move from run to run. Writes the labels (C1, C2, … by size; unassigned elsewhere) and a <column>_stability score to .obs. The result lists what other thresholds would give, so a second run can be dialled from the first.',
+        prerequisites: ['neighbors'],
+        params: [
+          { name: 'graph_key', label: 'kNN graph', type: 'graph_select', default: '', emptyLabel: 'Dataset default graph', description: 'Which cell-cell graph to cluster.' },
+          { name: 'resolution_min', label: 'Resolution from', type: 'number', default: 0.5, description: 'Lowest Leiden resolution in the ensemble' },
+          { name: 'resolution_max', label: 'Resolution to', type: 'number', default: 1.0, description: 'Highest Leiden resolution. Higher gives more, smaller cores; too high and Leiden splits homogeneous groups at random, leaving nothing stable.' },
+          { name: 'threshold', label: 'Stability threshold', type: 'number', default: 0.9, description: 'A cell is kept when a short random walk from it ends in its own cluster with at least this probability, averaged over the partitions. Lower keeps more cells.' },
+          { name: 'min_size', label: 'Min cells per core', type: 'number', default: 30, description: 'Smaller cores are dropped' },
+          { name: 'n_partitions', label: 'Partitions', type: 'number', default: 10, description: 'Leiden runs in the ensemble, evenly spaced over the resolution range, each with its own seed' },
+          { name: 'key_added', label: 'Column name', type: 'text', default: 'core', description: 'Name for the core labels; the score goes to <name>_stability' },
+        ],
+      },
       compare_cells: {
         label: 'DEG',
         description: 'Differentially expressed genes between cell groups: a pairwise test for 2 groups, marker genes of each group for 3 or more',
@@ -392,6 +409,13 @@ const SCANPY_FUNCTIONS: Record<string, CategoryDef> = {
       cnv: {
         label: 'CNV inference',
         description: 'Infer copy-number gains and losses from expression (inferCNV-style): expression relative to reference cells, smoothed along each chromosome, then clustered into clones. Writes X_cnv, a per-cell CNV score and clone labels to the dataset, scoped to the cell mask. Opens the CNV tool.',
+        prerequisites: [],
+        custom: true,
+        params: [],
+      },
+      metacells: {
+        label: 'Metacells',
+        description: 'Group highly similar cells into metacells and aggregate their profiles into a new, smaller dataset in its own tab. Group by similarity (walktrap on the kNN graph, a chosen number of cells per metacell, optionally kept within a sample or cell type) or by annotation (one metacell per combination of labels: a pseudobulk). Sums raw counts or averages the current matrix. This dataset gains only a membership column. Opens the Metacells tool.',
         prerequisites: [],
         custom: true,
         params: [],
@@ -893,7 +917,7 @@ interface BooleanColumn {
 }
 
 export default function ScanpyModal() {
-  const { isScanpyModalOpen, setScanpyModalOpen, setMultiContourModalOpen, setDefineSectionsOpen, setLigRecModalOpen, setNeighborhoodModalOpen, setTerritoryPanelOpen, setAssignTerritoriesOpen, setGeneNmfModalOpen, setMetaProgramsModalOpen, setEnrichmentSource, setLocalizeModalOpen, setMergeSpotsModalOpen, setDownsampleModalOpen, setStemFinderModalOpen, setCnvModalOpen, setPseudotimeModalOpen, setEmbeddingDims, schema, setSchema, scanpyActionHistory, addScanpyAction, activeCellMask, activeSubsetName, setActiveSubsetName, resetActiveCells, refreshObsSummaries, setColorBy, setEmbedding, setSelectedEmbedding, selectedGenes, setExpressionData, setBivariateData, clearSelection } = useStore()
+  const { isScanpyModalOpen, setScanpyModalOpen, setMultiContourModalOpen, setDefineSectionsOpen, setLigRecModalOpen, setNeighborhoodModalOpen, setTerritoryPanelOpen, setAssignTerritoriesOpen, setGeneNmfModalOpen, setMetaProgramsModalOpen, setEnrichmentSource, setLocalizeModalOpen, setMergeSpotsModalOpen, setDownsampleModalOpen, setStemFinderModalOpen, setCnvModalOpen, setMetacellsModalOpen, setPseudotimeModalOpen, setEmbeddingDims, schema, setSchema, scanpyActionHistory, addScanpyAction, activeCellMask, activeSubsetName, setActiveSubsetName, resetActiveCells, refreshObsSummaries, setColorBy, setEmbedding, setSelectedEmbedding, selectedGenes, setExpressionData, setBivariateData, clearSelection } = useStore()
   const activeTaskId = useStore((state) => state.activeTaskId)
   const setActiveTaskId = useStore((state) => state.setActiveTaskId)
   const setComparisonGroup1 = useStore((state) => state.setComparisonGroup1)
@@ -1191,7 +1215,7 @@ export default function ScanpyModal() {
   // Load layer + graph lists when any function that consumes them is selected.
   useEffect(() => {
     const needsLayers = ['smooth', 'gene_pca', 'gene_neighbors', 'build_gene_graph', 'sum_counts_by_pattern', 'sum_counts_by_species'].includes(selectedFunction)
-    const needsGraphs = ['smooth', 'umap', 'leiden', 'diffmap'].includes(selectedFunction)
+    const needsGraphs = ['smooth', 'umap', 'leiden', 'diffmap', 'core_clusters'].includes(selectedFunction)
     if (!needsLayers && !needsGraphs) return
     if (needsLayers) {
       fetch(appendDataset(`${API_BASE}/scanpy/layers`))
@@ -1212,7 +1236,7 @@ export default function ScanpyModal() {
   // matches, it is ours to replace.
   useEffect(() => {
     if (!GRAPH_NAMED_OPS.has(selectedFunction)) return
-    const base = selectedFunction === 'umap' ? 'X_umap' : selectedFunction === 'diffmap' ? 'X_diffmap' : 'leiden'
+    const base = selectedFunction === 'umap' ? 'X_umap' : selectedFunction === 'diffmap' ? 'X_diffmap' : LABEL_BASE[selectedFunction] ?? 'leiden'
     const graphKey = (paramValues.graph_key as string) || ''
     const suffix = availableGraphs.find((g) => g.key === graphKey)?.suffix ?? ''
     // On a cell mask the result carries the subset's name (saved, or the
@@ -1228,7 +1252,7 @@ export default function ScanpyModal() {
       ? (suffix && suffix !== subsetName ? `${base}_${subsetName}_${suffix}` : `${base}_${subsetName}`)
       : suffix
         ? `${base}_${suffix}`
-        : (selectedFunction === 'leiden' ? base : '')
+        : (selectedFunction in LABEL_BASE ? base : '')
 
     // Replaceable when blank, when it is still what we last wrote, or when it
     // is the untouched default — Leiden's field starts at 'leiden' rather than
@@ -1825,6 +1849,8 @@ export default function ScanpyModal() {
         } catch {
           console.error('Failed to fetch gene modules for folder creation')
         }
+      } else if (data.n_cores !== undefined) {
+        message = coreClustersMessage(data as unknown as CoreClustersResult)
       } else if (data.n_clusters !== undefined) {
         // leiden cell clustering result
         const over = data.graph_key ? ` over ${data.graph_key}` : ''
@@ -1910,7 +1936,7 @@ export default function ScanpyModal() {
       addScanpyAction(actionRecord)
 
       // Refresh schema if data shape may have changed
-      if (['filter_genes', 'exclude_genes', 'filter_cells', 'pca', 'umap', 'leiden', 'diffmap', 'cluster_genes', 'spatial_autocorr', 'highly_variable_genes', 'contourize', 'embedding_from_obs', 'sum_counts_by_pattern', 'sum_counts_by_species', 'add_var_species_column', 'rename_genes', 'assign_species', 'add_var_boolean', 'calculate_qc_metrics'].includes(selectedFunction)) {
+      if (['filter_genes', 'exclude_genes', 'filter_cells', 'pca', 'umap', 'leiden', 'core_clusters', 'diffmap', 'cluster_genes', 'spatial_autocorr', 'highly_variable_genes', 'contourize', 'embedding_from_obs', 'sum_counts_by_pattern', 'sum_counts_by_species', 'add_var_species_column', 'rename_genes', 'assign_species', 'add_var_boolean', 'calculate_qc_metrics'].includes(selectedFunction)) {
         await refreshSchema()
         // Also refresh obs summaries so Cell Manager shows new/updated columns (e.g. leiden clusters, contour levels)
         refreshObsSummaries()
@@ -1926,7 +1952,7 @@ export default function ScanpyModal() {
       }
 
       // Invalidate cached colorBy so it re-fetches (e.g. leiden labels changed)
-      if (['leiden', 'filter_cells'].includes(selectedFunction)) {
+      if (['leiden', 'core_clusters', 'filter_cells'].includes(selectedFunction)) {
         setColorBy(null)
       }
 
@@ -3236,6 +3262,13 @@ export default function ScanpyModal() {
               onClick={() => { setStemFinderModalOpen(true); setScanpyModalOpen(false) }}
             >
               Open Differentiation tool…
+            </button>
+          ) : selectedFunction === 'metacells' ? (
+            <button
+              style={styles.runButton}
+              onClick={() => { setMetacellsModalOpen(true); setScanpyModalOpen(false) }}
+            >
+              Open Metacells tool…
             </button>
           ) : selectedFunction === 'cnv' ? (
             <button
