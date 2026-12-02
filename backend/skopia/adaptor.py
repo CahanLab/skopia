@@ -11280,9 +11280,11 @@ class DataAdaptor:
             got = result['labels']
             labels[where[got >= 0]] = [names[k] for k in got[got >= 0]]
             self.adata.obs[name] = pd.Categorical(labels, categories=names + ['unassigned'])
-            # Grey for the cells left out, so the cores read against them.
+            # Grey for the cells left out, so the cores read against them: the
+            # palette's own greys are skipped, or the eighth core looks unassigned.
+            palette = [c for c in CLONE_PALETTE if c not in ('#7f7f7f', '#c7c7c7')]
             self.adata.uns[f'{name}_colors'] = (
-                [CLONE_PALETTE[i % len(CLONE_PALETTE)] for i in range(len(names))] + ['#808080'])
+                [palette[i % len(palette)] for i in range(len(names))] + ['#808080'])
             score = np.full(n_obs, np.nan, dtype=np.float64)
             score[where] = result['score']
             self.adata.obs[score_col] = score

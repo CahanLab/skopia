@@ -72,6 +72,8 @@ def test_writes_labels_stability_and_a_record():
     assert score.dtype.kind == 'f' and score.between(0, 1).all()
     assert len(a.adata.uns['core_colors']) == 4
     assert a.adata.uns['core_colors'][-1] == '#808080'
+    # no core is drawn in a grey that reads as unassigned
+    assert not {'#7f7f7f', '#c7c7c7', '#808080'} & set(a.adata.uns['core_colors'][:-1])
     rec = json.loads(a.adata.uns['skopia_core_clusters']['core'])
     assert rec['params']['threshold'] == 0.9 and rec['n_cores'] == 3
     assert [row['name'] for row in rec['cores']] == ['C1', 'C2', 'C3']

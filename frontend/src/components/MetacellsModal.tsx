@@ -8,7 +8,7 @@
  *  ordinary dataset, and the source gains only the membership column.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from '../store'
 import { appendDataset, cancelTask, pollTask, refreshSchema } from '../hooks/useData'
 import { nextSlotKey } from '../lib/datasetSlots'
@@ -135,8 +135,10 @@ export default function MetacellsModal() {
   const [error, setError] = useState<string | null>(null)
   const [summary, setSummary] = useState<MetacellSummary | null>(null)
 
-  const activeIndices = useMemo(
-    () => (activeCellMask ? indicesFromMask(activeCellMask) : null), [activeCellMask])
+  // The dataset and cell mask the tool was opened on. A finished run makes
+  // the new dataset the active one while the modal still shows its summary,
+  // so nothing below may follow activeSlot.
+  const source = useRef<{ slot: typeof activeSlot; indices: number[] | null }>({ slot: activeSlot, indices: null })
 
   const close = useCallback(() => {
     if (busy) return
@@ -152,9 +154,13 @@ export default function MetacellsModal() {
     setDefaults(null); setGamma(null); setWithin([]); setGroupBy([]); setPurityColumns([])
     setGraphKey(''); setAggregation('auto'); setKeyAdded('metacell'); setMode('similarity')
     let stale = false
-    fetch(appendDataset('/api/metacells/defaults', activeSlot), {
+    const opened = useStore.getState()
+    const slot = opened.activeSlot
+    const indices = opened.activeCellMask ? indicesFromMask(opened.activeCellMask) : null
+    source.current = { slot, indices }
+    fetch(appendDataset('/api/metacells/defaults', slot), {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ active_cell_indices: activeIndices }),
+      body: JSON.stringify({ active_cell_indices: indices }),
     })
       .then(async (res) => {
         const data = await res.json()
@@ -167,15 +173,12 @@ export default function MetacellsModal() {
         if (!d.has_graph) setMode('annotation')
       })
       .catch((e) => { if (!stale) setError((e as Error).message) })
-    fetch(appendDataset('/api/scanpy/neighbor_graphs', activeSlot))
+    fetch(appendDataset('/api/scanpy/neighbor_graphs', slot))
       .then((res) => (res.ok ? res.json() : { graphs: [] }))
       .then((data) => { if (!stale) setGraphs(data.graphs || []) })
       .catch(() => { if (!stale) setGraphs([]) })
     return () => { stale = true }
-    // activeIndices is read once per open: a mask change while the modal is
-    // open is not something the UI allows.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, activeSlot])
+  }, [isOpen])
 
   useEffect(() => {
     if (!isOpen) return
@@ -191,19 +194,19 @@ export default function MetacellsModal() {
   const blocker = metacellBlocker(form, defaults)
 
   const run = useCallback(async () => {
-    const source = activeSlot
+    const { slot: from, indices } = source.current
     setBusy(true); setError(null); setSummary(null)
     setProgress({ fraction: null, message: 'Starting…', startedAt: Date.now() })
     try {
       const slot = nextSlotKey(Object.keys(datasets))
-      const res = await fetch(appendDataset('/api/metacells', source), {
+      const res = await fetch(appendDataset('/api/metacells', from), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...metacellRequest(form), active_cell_indices: activeIndices, slot }),
+        body: JSON.stringify({ ...metacellRequest(form), active_cell_indices: indices, slot }),
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`)
       setTaskId(data.task_id)
-      const task = await pollTask(data.task_id, source, (s) => {
+      const task = await pollTask(data.task_id, from, (s) => {
         setProgress((prev) => prev && {
           ...prev,
           fraction: typeof s.progress === 'number' ? s.progress : prev.fraction,
@@ -216,7 +219,7 @@ export default function MetacellsModal() {
       const { slot: madeSlot, metacells, ...schema } = result
       // The source gained the membership column; refresh it while it is
       // still the active dataset, then show the new one.
-      await refreshSchema(source)
+      await refreshSchema(from)
       refreshObsSummaries()
       loadDatasetIntoSlot(madeSlot, schema as never)
       setActiveSlot(madeSlot)
@@ -226,10 +229,10 @@ export default function MetacellsModal() {
     } finally {
       setBusy(false); setTaskId(null); setProgress(null)
     }
-  }, [activeSlot, datasets, form, activeIndices, loadDatasetIntoSlot, setActiveSlot, refreshObsSummaries])
+  }, [datasets, form, loadDatasetIntoSlot, setActiveSlot, refreshObsSummaries])
 
   const cancel = useCallback(() => {
-    if (taskId) cancelTask(taskId).catch(() => { /* the poll reports the outcome */ })
+    if (taskId) cancelTask(taskId, source.current.slot).catch(() => { /* the poll reports the outcome */ })
   }, [taskId])
 
   if (!isOpen) return null
@@ -277,7 +280,7 @@ export default function MetacellsModal() {
                 {mode === 'similarity'
                   ? 'Groups each cell with its nearest neighbours on the kNN graph (walktrap, as SuperCell does), so a metacell is a handful of near-identical cells.'
                   : 'One metacell per combination of the labels you pick, for example each cell type in each sample (a pseudobulk).'}
-                {defaults && activeIndices
+                {defaults && activeCellMask
                   ? ` Runs on the ${defaults.n_cells.toLocaleString()} cells in the cell mask.`
                   : ''}
               </div>

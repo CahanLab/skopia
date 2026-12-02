@@ -77,7 +77,10 @@ export const ExpressionDotplotFigure = forwardRef<SVGSVGElement, ExpressionDotpl
   const fontSize = Math.max(8, Math.min(12, cell * 0.6))
   const tierW = swap ? [] : tiers.map((spans) => Math.min(130, 14 + Math.max(0, ...spans.map((s) => truncate(s.label, 20).length)) * fontSize * 0.62))
   const tiersW = tierW.reduce((a, b) => a + b, 0)
-  const rowLabelW = Math.min(240, 10 + longestRow * fontSize * 0.62) + (swap && groupRuns.length ? 12 : 0) + tiersW
+  // The room the rows' own labels take, measured generously (capitals run
+  // wide) so an outer tier's bracket and label clear them.
+  const ownLabelW = Math.min(240, 10 + longestRow * fontSize * 0.62) + (swap && groupRuns.length ? 12 : 0) + (tiersW ? 10 + longestRow * fontSize * 0.1 : 0)
+  const rowLabelW = ownLabelW + tiersW
   const colLabelH = Math.min(150, 10 + Math.max(0, ...colNames.map((l) => l.length)) * fontSize * 0.55) + (!swap && groupRuns.length ? 8 : 0)
   const titleH = title ? 24 : 0
   const left = rowLabelW + 8
@@ -157,7 +160,7 @@ export const ExpressionDotplotFigure = forwardRef<SVGSVGElement, ExpressionDotpl
       ))}
       {/* outer grouping columns: a bracket over the rows it spans, coloured as the group when the dataset has colours */}
       {!swap && tiers.map((spans, d) => {
-        const right = left - (rowLabelW - tiersW) - tierW.slice(d + 1).reduce((a, b) => a + b, 0)
+        const right = left - ownLabelW - tierW.slice(d + 1).reduce((a, b) => a + b, 0)
         return spans.map((span) => (
           <g key={`tier-${d}-${span.first}`}>
             <rect
@@ -175,7 +178,7 @@ export const ExpressionDotplotFigure = forwardRef<SVGSVGElement, ExpressionDotpl
       {outerStarts.map((i) => swap ? (
         <line key={`o${i}`} x1={left + i * cell} x2={left + i * cell} y1={top} y2={top + gridH} stroke={ink.muted} strokeWidth={1.2} />
       ) : (
-        <line key={`o${i}`} x1={left - (rowLabelW - tiersW)} x2={left + gridW} y1={top + i * cell} y2={top + i * cell} stroke={ink.muted} strokeWidth={1.2} />
+        <line key={`o${i}`} x1={left - ownLabelW} x2={left + gridW} y1={top + i * cell} y2={top + i * cell} stroke={ink.muted} strokeWidth={1.2} />
       ))}
       {/* grid lines */}
       {Array.from({ length: nRows + 1 }, (_, i) => (
