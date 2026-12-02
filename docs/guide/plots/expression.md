@@ -153,7 +153,7 @@ Under **Group by** (dot plot) or a category **Cell ordering** (heatmap), the **T
 
 - **One group per combination that has cells.** A cluster absent from a sample gets no empty column. The first column is outermost; each nested column follows its own category order.
 - **Groups to show, the colors and marker blocks stay the first column's.** Ticking and dragging groups acts on the first column, and the nested groups travel with it.
-- **Labels are tiered.** In the dot plot each row carries its innermost label, and the outer columns are bracketed to the left in the first column's colors. In the heatmap the innermost label is under each block and the outer ones are bracketed below; a full line separates the outer groups and a faint one the groups inside them. Hovering a dot plot row gives its full name and cell count; the heatmap tooltip names the block under the pointer.
+- **Labels are tiered.** In the dot plot each row carries its innermost label, and the outer columns are bracketed to the left in the first column's colors. In the heatmap the innermost label is under each block and the outer ones are bracketed below; a full line separates the outer groups and a faint one the groups inside them. A column too narrow for a slanted label gets it upright, and one under 8 px gets none. Hovering a dot plot row gives its full name and cell count; the heatmap tooltip names the block under the pointer.
 - **Dot plot *cluster groups*** reorders the first column's groups by their mean profiles and keeps each one's nested groups together, in their own order.
 - **Heatmap *One value per cell group*** gives one column per combination.
 

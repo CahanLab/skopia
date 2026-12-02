@@ -6,7 +6,7 @@
 
 import { useState, useEffect, useMemo, useRef, useCallback, forwardRef } from 'react'
 import { FloatingPanel } from '../PlotLegends'
-import { fitRotatedLabel, rotatedLabelFits } from '../../lib/stackedBars'
+import { fitRotatedLabel, groupLabelPlacement } from '../../lib/stackedBars'
 import { heatmapCellWidth, heatmapScale, innerGroupLabel, nestedGroupSpans } from '../../lib/heatmapGroups'
 import type { ExpressionHeatmapData } from '../../lib/figures'
 
@@ -255,10 +255,16 @@ export const ExpressionHeatmapFigure = forwardRef<HTMLCanvasElement, ExpressionH
           ctx.stroke()
         }
 
-        // A group too narrow to hold a line of text would have its neighbour's
-        // label written across it. The separator line still marks it.
-        if (!rotatedLabelFits(w, 11)) continue
-        const labelText = fitRotatedLabel(innerGroupLabel(grp), labelRoomPx, LABEL_CHAR_PX)
+        // A group too narrow for the diagonal gets its label upright, and one
+        // too narrow for that would have its neighbour's label written across
+        // it: the separator line still marks it.
+        const place = groupLabelPlacement(w, 11)
+        if (!place) continue
+        const upright = place.angle === 'vertical'
+        const labelText = fitRotatedLabel(
+          innerGroupLabel(grp),
+          upright ? COL_LABEL_HEIGHT - 8 : labelRoomPx,
+          LABEL_CHAR_PX * (place.fontPx / 10))
         if (!labelText) continue
 
         // Right-aligned so the name *ends* at its own group's centre and runs
@@ -266,7 +272,8 @@ export const ExpressionHeatmapFigure = forwardRef<HTMLCanvasElement, ExpressionH
         // ran up-right, over the matrix and across the next group's label.
         ctx.save()
         ctx.translate(x + w / 2, labelY)
-        ctx.rotate(-Math.PI / 4)
+        ctx.font = `${place.fontPx}px sans-serif`
+        ctx.rotate(upright ? -Math.PI / 2 : -Math.PI / 4)
         ctx.textAlign = 'right'
         ctx.textBaseline = 'middle'
         // A thin dark halo keeps the name readable wherever it crosses.
