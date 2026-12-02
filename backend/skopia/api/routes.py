@@ -2449,6 +2449,7 @@ class HeatmapRequest(BaseModel):
     gene_set_aggregation: str = "mean"             # mean | median | sum | max
     group_columns: bool = False                    # one column per group of a category ordering (mean of its cells)
     scale_rows: bool = True                        # False: the values themselves on one scale (value_range)
+    then_by: list[str] | None = None               # label columns nested inside obs_column, in this order
 
 
 @router.post("/heatmap/data")
@@ -2483,6 +2484,7 @@ def get_heatmap_data(request: HeatmapRequest, dataset: str | None = Query(None))
             gene_set_aggregation=request.gene_set_aggregation,
             group_columns=request.group_columns,
             scale_rows=request.scale_rows,
+            then_by=request.then_by,
         )
     except KeyError as e:
         raise HTTPException(status_code=404, detail=str(e))
@@ -2504,6 +2506,7 @@ class DotplotRequest(BaseModel):
     gene_ordering: str = "as_provided"
     groups: list[str] | None = None       # labels to show, in this order; null = all
     group_ordering: str = "as_given"      # as_given | cluster
+    then_by: list[str] | None = None      # label columns nested inside obs_column, in this order
 
 
 @router.post("/dotplot/data")
@@ -2516,6 +2519,7 @@ def get_dotplot_data(request: DotplotRequest, dataset: str | None = Query(None))
         return adaptor.dotplot_data(
             genes, gene_set_groups, request.obs_column,
             transform=request.transform, cell_indices=request.cell_indices, groups=request.groups,
+            then_by=request.then_by,
             expression_cutoff=request.expression_cutoff, color_by=request.color_by,
             standard_scale=request.standard_scale, gene_ordering=request.gene_ordering,
             group_ordering=request.group_ordering,

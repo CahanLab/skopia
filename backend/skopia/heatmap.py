@@ -57,6 +57,7 @@ def compute_heatmap_data(
     gene_set_aggregation: str = "mean",
     group_columns: bool = False,
     scale_rows: bool = True,
+    then_by: list[str] | None = None,
 ) -> dict[str, Any]:
     """Compute expression heatmap matrix.
 
@@ -97,6 +98,11 @@ def compute_heatmap_data(
         groups: Labels of ``obs_column`` to keep, as the dot plot's ``groups``:
             other cells are dropped whatever the ordering, and a category
             ordering lays the blocks out in this order. Needs ``obs_column``.
+        then_by: More label columns to group by, nested inside ``obs_column``
+            in this order (cluster, then sample): a block per combination
+            that has cells, the first column outermost. Each column group
+            then carries ``levels`` (its label per column) and the result
+            ``group_levels`` (the columns). Needs a category ordering.
 
     Returns:
         Dictionary with matrix, row_labels, row_groups, column_groups, n_bins,
@@ -116,6 +122,12 @@ def compute_heatmap_data(
             "group_columns needs the cells grouped by an .obs column: "
             f"cell_ordering one of {', '.join(CATEGORY_ORDERINGS)} and an obs_column"
         )
+    if then_by and (cell_ordering not in CATEGORY_ORDERINGS or not obs_column):
+        raise ValueError(
+            "then_by needs the cells grouped by an .obs column: "
+            f"cell_ordering one of {', '.join(CATEGORY_ORDERINGS)} and an obs_column"
+        )
+    then_by = adaptor._then_by_columns(obs_column, then_by)
     if gene_ordering not in ("as_provided", "peak_position", "similarity"):
         raise ValueError(
             f"gene_ordering must be 'as_provided', 'peak_position' or 'similarity', got {gene_ordering!r}"
@@ -139,6 +151,8 @@ def compute_heatmap_data(
             "group_columns": bool(group_columns),
             "scale_rows": bool(scale_rows),
             "value_range": [0.0, 1.0],
+            "then_by": list(then_by),
+            "group_levels": None,
         }
 
     # Data source
@@ -155,8 +169,9 @@ def compute_heatmap_data(
 
     # Cell ordering
     ordered_idx, col_groups = _order_cells(
-        adaptor, cell_idx, cell_ordering, obs_column, line_name, category_order=groups
+        adaptor, cell_idx, cell_ordering, obs_column, line_name, category_order=groups, then_by=then_by
     )
+    grouping = {"then_by": list(then_by), "group_levels": [obs_column, *then_by] if col_groups else None}
 
     # Extract expression matrix (ordered_cells x genes)
     gene_col_indices = [adata_src.var.index.get_loc(g) for g in valid_genes]
@@ -219,6 +234,7 @@ def compute_heatmap_data(
             "group_columns": bool(group_columns),
             "scale_rows": bool(scale_rows),
             "value_range": [0.0, 1.0],
+            **grouping,
         }
 
     # Per-row min-max normalization. The raw matrix is kept for
@@ -280,6 +296,7 @@ def compute_heatmap_data(
         "group_columns": bool(group_columns),
         "scale_rows": bool(scale_rows),
         "value_range": value_range,
+        **grouping,
     }
 
 
@@ -305,22 +322,91 @@ def _keep_groups(adata, cell_idx: np.ndarray, obs_column: str | None, groups: li
     return cell_idx[np.isin(labels[cell_idx], wanted)]
 
 
-def _category_codes(adata, cell_idx, obs_column, category_order=None):
-    """(categories, per-cell codes) for the cells, in ``category_order``
-    when given, else the column's own order (sorted for a string column)."""
-    vals = adata.obs[obs_column].values[cell_idx]
+#: Joins the labels of a nested group into its name ("stem | s1"). Labels may
+#: contain it, so readers take the parts from ``levels``, never by splitting.
+GROUP_SEPARATOR = " | "
+
+
+def level_order(column, labels: np.ndarray) -> list[str]:
+    """The order one grouping column lays its labels out in: its categories
+    for a categorical, sorted for anything else. ``labels`` are the plotted
+    cells' labels as strings; one outside the categories (a missing value
+    reads 'nan') goes after them."""
+    import pandas as pd  # noqa: PLC0415
+
+    present = set(labels.tolist())
+    if isinstance(column.dtype, pd.CategoricalDtype):
+        cats = [str(c) for c in column.cat.categories]
+        return cats + sorted(present - set(cats))
+    return sorted(present)
+
+
+def nested_codes(level_values: list[np.ndarray], level_orders: list[list[str]]) -> tuple[list[tuple[str, ...]], np.ndarray]:
+    """Group cells by several label arrays at once, the first outermost.
+
+    Returns the combinations that have cells, ordered by ``level_orders``
+    (every label of the first level before the next one moves), and each
+    cell's index into them; -1 for a cell with a label outside a level's
+    order.
+    """
+    import pandas as pd  # noqa: PLC0415
+
+    n = len(level_values[0])
+    key = np.zeros(n, dtype=np.int64)
+    valid = np.ones(n, dtype=bool)
+    for values, order in zip(level_values, level_orders):
+        order = list(dict.fromkeys(str(o) for o in order))
+        codes = pd.Categorical(np.asarray(values).astype(str), categories=order).codes.astype(np.int64)
+        valid &= codes >= 0
+        key = key * max(len(order), 1) + np.where(codes >= 0, codes, 0)
+    uniq, inverse = np.unique(key[valid], return_inverse=True)
+    out = np.full(n, -1, dtype=np.int64)
+    out[valid] = inverse
+    combos: list[tuple[str, ...]] = []
+    for k in uniq.tolist():
+        parts: list[str] = []
+        for order in reversed(level_orders):
+            order = list(dict.fromkeys(str(o) for o in order))
+            k, r = divmod(k, max(len(order), 1))
+            parts.append(order[r])
+        combos.append(tuple(reversed(parts)))
+    return combos, out
+
+
+def _category_codes(adata, cell_idx, obs_column, category_order=None, then_by=None):
+    """(group names, per-cell codes, levels) for the cells. Groups follow
+    ``category_order`` when given, else the column's own order (its
+    categories; sorted for a string column), with each ``then_by`` column
+    nested inside in its own order. ``levels`` is each group's label per
+    column, or None without ``then_by``. A cell outside every group has
+    code -1."""
+    columns = [obs_column, *(then_by or [])]
+    values = [adata.obs[c].astype(str).to_numpy()[cell_idx] for c in columns]
+    orders = [level_order(adata.obs[c], v) for c, v in zip(columns, values)]
     if category_order is not None:
-        cats = list(category_order)
-        cmap = {c: i for i, c in enumerate(cats)}
-        codes = np.array([cmap.get(str(v), -1) for v in vals], dtype=int)
-    elif hasattr(vals, "cat"):
-        cats = vals.cat.categories.tolist()
-        codes = vals.cat.codes.values.copy()
-    else:
-        cats = sorted(set(str(v) for v in vals))
-        cmap = {c: i for i, c in enumerate(cats)}
-        codes = np.array([cmap.get(str(v), -1) for v in vals])
-    return cats, codes
+        orders[0] = [str(c) for c in category_order]
+    combos, codes = nested_codes(values, orders)
+    names = [GROUP_SEPARATOR.join(c) for c in combos]
+    return names, codes, ([list(c) for c in combos] if then_by else None)
+
+
+def _blocks(names, levels, codes, order):
+    """(cells in block order, column groups) for a sort ``order`` that put
+    equal codes together and the cells without a group (code -1, keyed last
+    by the caller) at the end."""
+    sorted_codes = codes[order]
+    counts = np.bincount(sorted_codes[sorted_codes >= 0], minlength=len(names))
+    groups = []
+    pos = 0
+    for ci, name in enumerate(names):
+        cnt = int(counts[ci])
+        if cnt > 0:
+            group = {"name": str(name), "start": pos, "size": cnt}
+            if levels is not None:
+                group["levels"] = levels[ci]
+            groups.append(group)
+            pos += cnt
+    return groups
 
 
 def _order_cells(
@@ -330,13 +416,14 @@ def _order_cells(
     obs_column: str | None,
     line_name: str | None,
     category_order: list[str] | None = None,
+    then_by: list[str] | None = None,
 ) -> tuple[np.ndarray, list[dict]]:
     """Compute cell ordering and return (ordered_indices, column_groups)."""
     if ordering == "none":
         return cell_idx, []
 
     if ordering in ("category", "category_then_similarity") and obs_column:
-        return _order_by_category(adaptor.adata, cell_idx, obs_column, category_order)
+        return _order_by_category(adaptor.adata, cell_idx, obs_column, category_order, then_by)
 
     if ordering in ("line_position", "line_distance") and line_name:
         return _order_by_line(
@@ -345,31 +432,20 @@ def _order_cells(
 
     if ordering == "category_then_position" and obs_column and line_name:
         return _order_category_then_position(
-            adaptor, cell_idx, obs_column, line_name, category_order
+            adaptor, cell_idx, obs_column, line_name, category_order, then_by
         )
 
     return cell_idx, []
 
 
-def _order_by_category(adata, cell_idx, obs_column, category_order=None):
+def _order_by_category(adata, cell_idx, obs_column, category_order=None, then_by=None):
     if obs_column not in adata.obs.columns:
         return cell_idx, []
 
-    cats, codes = _category_codes(adata, cell_idx, obs_column, category_order)
-
-    order = np.argsort(codes, kind="stable")
-    ordered = cell_idx[order]
-    sorted_codes = codes[order]
-
-    groups = []
-    pos = 0
-    for ci, cn in enumerate(cats):
-        cnt = int(np.sum(sorted_codes == ci))
-        if cnt > 0:
-            groups.append({"name": str(cn), "start": pos, "size": cnt})
-            pos += cnt
-
-    return ordered, groups
+    names, codes, levels = _category_codes(adata, cell_idx, obs_column, category_order, then_by)
+    # Cells without a group sort last, so the blocks start at column 0.
+    order = np.argsort(np.where(codes < 0, len(names), codes), kind="stable")
+    return cell_idx[order], _blocks(names, levels, codes, order)
 
 
 def _project(adaptor, line):
@@ -394,33 +470,21 @@ def _order_by_line(adaptor, cell_idx, line_name, use_distance):
     return cell_idx[order], []
 
 
-def _order_category_then_position(adaptor, cell_idx, obs_column, line_name, category_order=None):
+def _order_category_then_position(adaptor, cell_idx, obs_column, line_name, category_order=None, then_by=None):
     adata = adaptor.adata
     if obs_column not in adata.obs.columns:
         return cell_idx, []
 
-    cats, codes = _category_codes(adata, cell_idx, obs_column, category_order)
-
     line = _find_line(adaptor, line_name)
     if line is None:
-        return _order_by_category(adata, cell_idx, obs_column, category_order)
+        return _order_by_category(adata, cell_idx, obs_column, category_order, then_by)
 
+    names, codes, levels = _category_codes(adata, cell_idx, obs_column, category_order, then_by)
     positions, _ = _project(adaptor, line)
     subset_pos = positions[cell_idx]
 
-    order = np.lexsort((subset_pos, codes))
-    ordered = cell_idx[order]
-    sorted_codes = codes[order]
-
-    groups = []
-    pos = 0
-    for ci, cn in enumerate(cats):
-        cnt = int(np.sum(sorted_codes == ci))
-        if cnt > 0:
-            groups.append({"name": str(cn), "start": pos, "size": cnt})
-            pos += cnt
-
-    return ordered, groups
+    order = np.lexsort((subset_pos, np.where(codes < 0, len(names), codes)))
+    return cell_idx[order], _blocks(names, levels, codes, order)
 
 
 def _find_line(adaptor, line_name):
@@ -505,7 +569,7 @@ def _group_columns(expr, col_groups):
     out = np.zeros((len(col_groups), expr.shape[1]))
     for i, g in enumerate(col_groups):
         out[i] = np.nanmean(expr[g["start"]:g["start"] + g["size"]], axis=0)
-    return out, [{"name": g["name"], "start": i, "size": 1} for i, g in enumerate(col_groups)]
+    return out, [{**g, "start": i, "size": 1} for i, g in enumerate(col_groups)]
 
 
 def _bin_cells(expr, n_bins, col_groups, n_cells):
@@ -522,7 +586,7 @@ def _bin_cells(expr, n_bins, col_groups, n_cells):
         for g in col_groups:
             bs = int(g["start"] / n_cells * n_bins)
             be = int((g["start"] + g["size"]) / n_cells * n_bins)
-            adj.append({"name": g["name"], "start": bs, "size": max(1, be - bs)})
+            adj.append({**g, "start": bs, "size": max(1, be - bs)})
         return binned, adj
 
     return binned, col_groups

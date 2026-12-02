@@ -7400,9 +7400,29 @@ class DataAdaptor:
         sel = self.select_marker_genes(key, restrict_to=restrict_to, **selection)
         return [{'name': r['group'], 'genes': [g['gene'] for g in r['genes']]} for r in sel['results'] if r['genes']]
 
+    def _then_by_columns(self, obs_column: str | None, then_by: list[str] | None) -> list[str]:
+        """The label columns an expression plot nests inside ``obs_column``,
+        checked: each exists, holds labels, and groups the cells only once."""
+        if not then_by:
+            return []
+        if not obs_column:
+            raise ValueError('then_by needs an obs_column to nest its columns inside')
+        out: list[str] = []
+        for name in then_by:
+            name = str(name)
+            if name == obs_column or name in out:
+                raise ValueError(f"then_by: '{name}' already groups the cells")
+            if name not in self.adata.obs.columns:
+                raise ValueError(f"then_by: column '{name}' not found in .obs")
+            if self._obs_kind(self.adata.obs[name]) not in self._LABEL_KINDS:
+                raise ValueError(f"then_by: '{name}' is not a label column (it holds numbers)")
+            out.append(name)
+        return out
+
     def dotplot_data(self, genes: list[str], gene_set_groups: list[dict[str, Any]] | None, obs_column: str, *,
                      transform: str | None = None, cell_indices: list[int] | None = None,
-                     groups: list[str] | None = None, **params: Any) -> dict[str, Any]:
+                     groups: list[str] | None = None, then_by: list[str] | None = None,
+                     **params: Any) -> dict[str, Any]:
         """Dot plot table for ``genes`` grouped by ``obs_column``, reading the
         same source the heatmap draws from (the lazily normalised copy under
         ``log1p``, else ``.X``) and dropping genes the gene mask hides.
@@ -7410,8 +7430,16 @@ class DataAdaptor:
         ``groups`` keeps only the cells with those labels, in that order;
         otherwise every label in the column's own order (sorted for a
         string column). ``group_ordering='cluster'`` (in ``params``) then
-        reorders them by profile similarity."""
+        reorders them by profile similarity.
+
+        ``then_by`` nests more label columns inside ``obs_column``: one
+        column of dots per combination that has cells (``category_levels``
+        gives each one's labels). The group pick, the colours and the
+        cluster ordering stay the first column's: clustering reorders its
+        groups on their own mean profiles and the nested ones travel with
+        them, so a cluster's samples are never scattered."""
         from skopia.dotplot import compute_dotplot  # noqa: PLC0415
+        from skopia.heatmap import GROUP_SEPARATOR, level_order, nested_codes  # noqa: PLC0415
         if obs_column not in self.adata.obs.columns:
             raise ValueError(f"Column '{obs_column}' not found in .obs")
         col = self.adata.obs[obs_column]
@@ -7419,6 +7447,7 @@ class DataAdaptor:
             raise ValueError(f"Column '{obs_column}' is not categorical (dtype: {col.dtype})")
         if transform not in (None, 'log1p'):
             raise ValueError("transform must be null or 'log1p'")
+        then_cols = self._then_by_columns(obs_column, then_by)
         var_index = self.adata.var.index
         known = [g for g in genes if g in var_index]
         visible, n_hidden = self._filter_to_visible(list(dict.fromkeys(known)))
@@ -7448,14 +7477,38 @@ class DataAdaptor:
             expr = X.toarray() if hasattr(X, 'toarray') else np.asarray(X)
         else:
             expr = np.zeros((len(cells), 0))
-        out = compute_dotplot(np.asarray(expr, dtype=np.float64), labels, kept, gene_set_groups,
-                              category_order=cats, **params)
+        expr = np.asarray(expr, dtype=np.float64)
+        levels = None
+        if then_cols:
+            first_order = cats if cats is not None else sorted(set(labels.tolist()))
+            ordering = params.get('group_ordering', 'as_given')
+            if ordering == 'cluster':
+                first_order = compute_dotplot(expr, labels, kept, gene_set_groups,
+                                              category_order=cats, **params)['categories']
+                params = {**params, 'group_ordering': 'as_given'}
+            nested = [self.adata.obs[c].astype(str).to_numpy()[cells] for c in then_cols]
+            combos, codes = nested_codes(
+                [labels, *nested],
+                [first_order, *(level_order(self.adata.obs[c], v) for c, v in zip(then_cols, nested))])
+            names = [GROUP_SEPARATOR.join(c) for c in combos]
+            # A cell outside the first column's groups keeps a label no column has.
+            labels = np.array([*names, ''], dtype=object)[codes]
+            out = compute_dotplot(expr, labels, kept, gene_set_groups, category_order=names, **params)
+            out['group_ordering'] = ordering
+            by_name = dict(zip(names, combos))
+            levels = [list(by_name[c]) for c in out['categories']]
+        else:
+            out = compute_dotplot(expr, labels, kept, gene_set_groups, category_order=cats, **params)
         colors = self._get_category_colors(obs_column)
         if colors is not None and all_cats is not None:
             by_cat = dict(zip(all_cats, colors))
-            out['category_colors'] = [by_cat.get(c) for c in out['categories']]
+            firsts = [lv[0] for lv in levels] if levels is not None else out['categories']
+            out['category_colors'] = [by_cat.get(c) for c in firsts]
         else:
             out['category_colors'] = None
+        out['category_levels'] = levels
+        out['then_by'] = list(then_cols)
+        out['group_levels'] = [obs_column, *then_cols]
         out['obs_column'] = obs_column
         out['n_genes_hidden'] = n_hidden
         out['transform'] = transform
@@ -7817,6 +7870,7 @@ class DataAdaptor:
                 return {'gene_sets': self._figure_gene_sets(sets), **block_order,
                         'marker_key': str(marker_key) if marker_key else None, 'marker_restrict': restrict,
                         'obs_column': obs_column, 'transform': transform, 'groups': groups,
+                        'then_by': self._figure_input_then_by(inputs, obs_column),
                         **self._figure_cell_inputs(inputs)}
             line_name = inputs.get('line_name') or None
             if line_name and line_name not in {l.get('name') for l in self.get_lines()}:
@@ -7828,7 +7882,8 @@ class DataAdaptor:
             return {'gene_sets': self._figure_gene_sets(sets), **block_order,
                     'marker_key': str(marker_key) if marker_key else None, 'marker_restrict': restrict,
                     'obs_column': obs_column, 'line_name': line_name, 'transform': transform,
-                    'groups': groups, **self._figure_cell_inputs(inputs)}
+                    'groups': groups, 'then_by': self._figure_input_then_by(inputs, obs_column),
+                    **self._figure_cell_inputs(inputs)}
         if kind == 'embedding_panels':
             emb = inputs.get('embedding')
             if not emb or emb not in self.adata.obsm:
@@ -8159,6 +8214,29 @@ class DataAdaptor:
             raise ValueError(f"inputs.groups: {unknown} are not labels of '{obs_column}'")
         return list(dict.fromkeys(groups))
 
+    def _figure_input_then_by(self, inputs: dict[str, Any], obs_column: str | None) -> list[str] | None:
+        """``inputs.then_by`` checked as the plot routes check it: label
+        columns to nest inside ``obs_column``, or None."""
+        then_by = inputs.get('then_by')
+        if then_by is None or then_by == []:
+            return None
+        if not isinstance(then_by, list) or not all(isinstance(c, str) for c in then_by):
+            raise ValueError('inputs.then_by must be a list of .obs column names, or null')
+        if not obs_column:
+            raise ValueError('inputs.then_by needs inputs.obs_column to nest its columns inside')
+        return self._then_by_columns(obs_column, then_by)
+
+    def _check_figure_then_by_present(self, inp: dict[str, Any]) -> list[str] | None:
+        """The figure's recorded nested columns, or FigureInputMissing when
+        one has since been deleted, renamed or converted to numbers."""
+        then_by = inp.get('then_by') or None
+        for name in then_by or []:
+            if name not in self.adata.obs.columns:
+                raise FigureInputMissing(f"Column '{name}' no longer exists; the figure cannot be drawn")
+            if self._obs_kind(self.adata.obs[name]) not in self._LABEL_KINDS:
+                raise FigureInputMissing(f"Column '{name}' no longer holds labels; the figure cannot be drawn")
+        return then_by
+
     def _check_figure_groups_present(self, inp: dict[str, Any]) -> list[str] | None:
         """The figure's recorded groups, or FigureInputMissing when a label
         has since gone from its column (renamed, merged, cells deleted)."""
@@ -8179,7 +8257,8 @@ class DataAdaptor:
                 restrict = inputs.get('marker_restrict') or None
                 parts.append(f"markers {inputs['marker_key']}" + (f" in {restrict['label']}" if restrict else ''))
             parts += [s['name'] for s in inputs['gene_sets'][:3]]
-            by = f" by {inputs['obs_column']}" if kind == 'expression_dotplot' else ''
+            by = (f" by {', '.join([inputs['obs_column'], *(inputs.get('then_by') or [])])}"
+                  if kind == 'expression_dotplot' else '')
             return f"{what}: {', '.join(parts)}{by}"
         if kind == 'embedding_panels':
             return f"Panels: {inputs['embedding']}"
@@ -8507,7 +8586,7 @@ class DataAdaptor:
             out['kind'] = kind
             return out
         if kind == 'expression_heatmap':
-            from skopia.heatmap import compute_heatmap_data  # noqa: PLC0415
+            from skopia.heatmap import CATEGORY_ORDERINGS, compute_heatmap_data  # noqa: PLC0415
             inp = record['inputs']
             # Everything named by the inputs must still exist: the heatmap code
             # falls back silently otherwise, and a wrong figure under the same
@@ -8517,6 +8596,7 @@ class DataAdaptor:
             if inp.get('obs_column') and inp['obs_column'] not in self.adata.obs.columns:
                 raise FigureInputMissing(f"Column '{inp['obs_column']}' no longer exists; the figure cannot be drawn")
             groups = self._check_figure_groups_present(inp)
+            then_by = self._check_figure_then_by_present(inp)
             self._check_heatmap_params(inp, params)
             self._check_marker_params(params)
             row_groups = self._figure_row_groups(record, params)
@@ -8535,6 +8615,8 @@ class DataAdaptor:
                 transform=inp.get('transform'), cell_indices=self._figure_cells(inp), groups=groups,
                 group_columns=bool(params.get('group_columns')),
                 scale_rows=bool(params.get('scale_rows', True)),
+                # Nothing to nest under an ordering that does not group the cells.
+                then_by=then_by if str(params.get('cell_ordering', 'category')) in CATEGORY_ORDERINGS else None,
                 **{k: params[k] for k in self._GENE_SET_SCORING_KEYS if k in params})
             out['figure_id'] = figure_id
             out['kind'] = kind
@@ -8571,6 +8653,7 @@ class DataAdaptor:
             if inp['obs_column'] not in self.adata.obs.columns:
                 raise FigureInputMissing(f"Column '{inp['obs_column']}' no longer exists; the figure cannot be drawn")
             groups = self._check_figure_groups_present(inp)
+            then_by = self._check_figure_then_by_present(inp)
             self._check_marker_params(params)
             self._check_dotplot_params(params)
             row_groups = self._figure_row_groups(record, params)
@@ -8579,7 +8662,7 @@ class DataAdaptor:
             genes = list(dict.fromkeys(g for s_ in row_groups for g in s_['genes']))
             out = self.dotplot_data(
                 genes, row_groups, inp['obs_column'], transform=inp.get('transform'), cell_indices=self._figure_cells(inp),
-                groups=groups,
+                groups=groups, then_by=then_by,
                 expression_cutoff=float(params.get('expression_cutoff') or 0.0), color_by=str(params.get('color_by', 'mean')),
                 standard_scale=str(params.get('standard_scale', 'none')), gene_ordering=str(params.get('gene_ordering', 'as_provided')),
                 group_ordering=str(params.get('group_ordering', 'as_given')))
