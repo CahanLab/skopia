@@ -75,7 +75,7 @@ If no gene passes the filters, the tab says so; loosen the filters or raise Top 
 
 Line orderings project the cells onto the line in the two embedding columns the line was drawn on.
 
-Under the three category orderings, a **Groups to show** list appears with one checkbox per label. Only ticked groups' cells are drawn, in the order of the list. Drag labels to reorder the blocks; **column order** returns to the column's own order; **all** ticks every group; **none** clears them so you can tick a few. With nothing ticked the modal says "Tick at least one group." and **Generate** is disabled.
+Under the three category orderings, a **Then by** row lets you nest more columns inside the grouping column ([Group by more than one column](#group-by-more-than-one-column)), and a **Groups to show** list appears with one checkbox per label. Only ticked groups' cells are drawn, in the order of the list. Drag labels to reorder the blocks; **column order** returns to the column's own order; **all** ticks every group; **none** clears them so you can tick a few. With nothing ticked the modal says "Tick at least one group." and **Generate** is disabled.
 
 ???+ info "Method details: similarity ordering"
     Before clustering, each gene is scaled to its own range so that no single highly expressed gene dominates the distance. Clustering is average linkage on Euclidean distance (SciPy, [Virtanen et al. 2020](../../references.md#virtanen2020)), and it runs before binning so each bin averages cells that resemble each other.
@@ -131,6 +131,7 @@ Rows are ordered on the scaled values either way, so switching the scale does no
 |---|---|---|
 | **Group by** | the marker run's column, else the first categorical column | The column whose groups become the dot plot's groups. Picking a marker run sets it to the run's column. |
 | **Groups to show** | all | Tick which groups enter the plot and drag them into order. Only ticked groups' cells are counted, so fractions and the cell count are those groups' own. **all**, **none** and **column order** work as in the heatmap. |
+| **Then by** | none | More categorical columns to split each group by, nested in the order you click them (see [Group by more than one column](#group-by-more-than-one-column)). |
 | **Group order** | as given | **as given** (the list's order) or **cluster groups**. |
 | **Colour** | mean expression (all cells in group) | Dot color: the mean over all the group's cells (scanpy's default), or **mean in expressing cells**. |
 | **Scale** | none | **per gene, 0..1 across groups** rescales each gene's means across the groups. |
@@ -143,6 +144,22 @@ Rows are ordered on the scaled values either way, so switching the scale does no
 **cluster groups** orders the groups by average-linkage clustering of their mean-expression profiles, with each gene standardized across groups first so one highly expressed gene does not decide the order, and leaves in optimal leaf order ([Bar-Joseph et al. 2001](../../references.md#barjoseph2001)). Groups that express the same genes then sit side by side. With fewer than three groups the order stays as given. Dragging the groups switches **Group order** back to **as given**, since clustering would undo the drag.
 
 The dot plot also has a color limit and a dot-size cap; these are set on the saved figure in the [Figures tab](figures.md) (**Colour limit**, **Largest dot at fraction**).
+
+## Group by more than one column
+
+Both plots can group the cells by several categorical columns at once, for example by cluster and then by sample, to see whether a pattern holds in every sample or is carried by one.
+
+Under **Group by** (dot plot) or a category **Cell ordering** (heatmap), the **Then by** row lists the other categorical columns. Click one to nest it inside the grouping column; click a second to nest it inside the first. The line beside the title shows the order, such as `cluster → sample → batch`, and clicking a lit column removes it.
+
+- **One group per combination that has cells.** A cluster absent from a sample gets no empty column. The first column is outermost; each nested column follows its own category order.
+- **Groups to show, the colors and marker blocks stay the first column's.** Ticking and dragging groups acts on the first column, and the nested groups travel with it.
+- **Labels are tiered.** In the dot plot each row carries its innermost label, and the outer columns are bracketed to the left in the first column's colors. In the heatmap the innermost label is under each block and the outer ones are bracketed below; a full line separates the outer groups and a faint one the groups inside them. Hovering a dot plot row gives its full name and cell count; the heatmap tooltip names the block under the pointer.
+- **Dot plot *cluster groups*** reorders the first column's groups by their mean profiles and keeps each one's nested groups together, in their own order.
+- **Heatmap *One value per cell group*** gives one column per combination.
+
+Small combinations are noisy: a dot for 8 cells is drawn like a dot for 800. In the dot plot the cell count of each group is in its row's tooltip, and the fractions are of that group's own cells.
+
+A saved figure records the nested columns with the grouping column. If one of them is later deleted or converted to numbers, the figure reports it as missing rather than drawing something else.
 
 ## Save as figure
 

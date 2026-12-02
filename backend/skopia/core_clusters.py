@@ -22,10 +22,11 @@ carried out on the kNN graph the dataset already has:
    edges that most partitions do not cut. Each connected group of at least
    ``min_size`` cells is a core.
 
-Alternatives were measured on two simulations and on E11.5 limb mesenchyme
+Alternatives were tried on two simulations and on E11.5 limb mesenchyme
 before this was chosen (docs/measurements/2026-12-02-core-clusters.md): kNN
 density, HDBSCAN in PCA space, strict consensus (cells never separated) and
 extreme points of a diffusion map each failed on at least one of them.
+``benchmarks/core_clusters/run.py`` reproduces the numbers quoted below.
 
 Pure: a sparse graph in, arrays and plain dicts out.
 """
@@ -39,9 +40,10 @@ from scipy.sparse.csgraph import connected_components
 
 #: Steps of the random walk the stability score follows. One step is the share
 #: of a cell's neighbours in its own cluster, which only separates the outermost
-#: layer of a cluster from the rest; three reaches a few layers in, and on the
-#: simulations separated end-state from transitional cells slightly better (AUC
-#: 0.75 against 0.73). Longer walks blur small cores.
+#: layer of a cluster from the rest; three reaches a few layers in. On the two
+#: simulations the score told end-state from transitional cells with AUC 0.76
+#: and 0.80 at one step, 0.89 and 0.92 at three, and no better at five or
+#: eight, which only kept fewer cells (78% to 56%, and 46% to 29%).
 WALK_STEPS = 3
 #: An edge joins two kept cells when at least this share of the partitions put
 #: its ends in one cluster.

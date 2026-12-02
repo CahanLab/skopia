@@ -46,6 +46,8 @@ hide:
 - [Classify cells against a reference atlas](guide/analyze/cell-typing.md)
 - [Sub-cluster one population without losing the rest](tutorials/subclustering.md)
 - [Order cells along a trajectory](guide/analyze/diffusion.md)
+- [Cluster only the cells that cluster reliably](guide/analyze/core-clusters.md)
+- [Reduce a dataset to metacells or pseudobulks](guide/analyze/metacells.md)
 </section>
 
 <section markdown>

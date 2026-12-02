@@ -278,7 +278,7 @@ export default function MetacellsModal() {
               </div>
               <div style={{ ...dark.hint, marginTop: 8 }}>
                 {mode === 'similarity'
-                  ? 'Groups each cell with its nearest neighbours on the kNN graph (walktrap, as SuperCell does), so a metacell is a handful of near-identical cells.'
+                  ? 'Groups each cell with its nearest neighbors on the kNN graph (walktrap, as SuperCell does), so a metacell is a handful of near-identical cells.'
                   : 'One metacell per combination of the labels you pick, for example each cell type in each sample (a pseudobulk).'}
                 {defaults && activeCellMask
                   ? ` Runs on the ${defaults.n_cells.toLocaleString()} cells in the cell mask.`
