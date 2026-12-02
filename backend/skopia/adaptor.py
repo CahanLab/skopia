@@ -11301,6 +11301,322 @@ class DataAdaptor:
         return dropped
 
     # =========================================================================
+    # Metacells
+    # =========================================================================
+
+    _LABEL_KINDS = ('categorical', 'string', 'boolean')
+
+    @staticmethod
+    def _integer_like(matrix: Any) -> bool:
+        """Whether a matrix holds whole numbers, judged on up to 200k of its
+        stored values (a normalized matrix fails on the first few)."""
+        data = matrix.data if hasattr(matrix, 'data') and hasattr(matrix, 'indptr') else np.asarray(matrix).ravel()
+        sample = np.asarray(data[:200_000], dtype=np.float64)
+        return bool(sample.size == 0 or np.all(np.mod(sample, 1) == 0))
+
+    def _counts_source(self) -> str | None:
+        """Where raw counts live: the ``counts`` layer, else ``X`` itself, else nowhere."""
+        if 'counts' in self.adata.layers and self._integer_like(self.adata.layers['counts']):
+            return 'counts'
+        if self._integer_like(self.adata.X):
+            return 'X'
+        return None
+
+    def _metacell_source(self, aggregation: str, layer: str | None) -> tuple[str, str]:
+        """(how, matrix name) a metacell run aggregates: 'sum' of raw counts
+        or 'mean' of the current matrix."""
+        if aggregation not in ('auto', 'sum', 'mean'):
+            raise ValueError(f"aggregation must be 'auto', 'sum' or 'mean', got {aggregation!r}")
+        if layer is not None and layer != 'X' and layer not in self.adata.layers:
+            raise ValueError(f"layer '{layer}' not found; available: X, {', '.join(self.adata.layers.keys()) or 'no layers'}")
+        counts = self._counts_source()
+        if aggregation == 'mean' or (aggregation == 'auto' and layer is None and counts is None):
+            return 'mean', layer or 'X'
+        name = layer or counts
+        matrix = None if name is None else (self.adata.X if name == 'X' else self.adata.layers[name])
+        if matrix is None or not self._integer_like(matrix):
+            if aggregation == 'auto':
+                return 'mean', layer or 'X'
+            raise ValueError(
+                "Sum aggregates raw counts, and " + (f"'{name}'" if name else "this dataset") +
+                " holds none (the values are not whole numbers). Name a counts layer, or aggregate by mean.")
+        return 'sum', name
+
+    def metacell_defaults(self, active_cell_indices: list[int] | None = None) -> dict[str, Any]:
+        """What the Metacells tool should start from for this dataset: the
+        suggested cells per metacell and its reason, the counts source, and
+        whether a graph exists."""
+        from skopia import metacells as mc  # noqa: PLC0415
+
+        cells = self._validate_cell_indices(active_cell_indices)
+        n = self.n_cells if cells is None else int(len(cells))
+        source = self._counts_source()
+        median = None
+        if source is not None:
+            matrix = self.adata.X if source == 'X' else self.adata.layers[source]
+            rows = matrix if cells is None else matrix[cells]
+            median = float(np.median(np.asarray(rows.sum(axis=1)).ravel()))
+        graph = self._default_graph_key()
+        return {
+            'n_cells': n,
+            'counts_source': source,
+            'aggregation': 'sum' if source is not None else 'mean',
+            'suggested': mc.suggest_gamma(n, median),
+            'has_graph': graph in self.adata.obsp,
+            'default_graph': graph if graph in self.adata.obsp else None,
+            'label_columns': [
+                str(c) for c in self.adata.obs.columns
+                if self._obs_kind(self.adata.obs[c]) in self._LABEL_KINDS
+                and not str(c).startswith(SUBSET_OBS_PREFIX)
+            ],
+        }
+
+    def _label_columns(self, names: list[str] | None, what: str) -> list[str]:
+        out = []
+        for name in names or []:
+            if name not in self.adata.obs.columns:
+                raise ValueError(f"{what}: column '{name}' not found in .obs")
+            if self._obs_kind(self.adata.obs[name]) not in self._LABEL_KINDS:
+                raise ValueError(f"{what}: '{name}' is not a label column (it holds numbers)")
+            if name not in out:
+                out.append(name)
+        return out
+
+    def prepare_metacells(
+        self,
+        mode: str = 'similarity',
+        gamma: float | None = None,
+        group_by: list[str] | None = None,
+        within: list[str] | None = None,
+        purity_columns: list[str] | None = None,
+        graph_key: str | None = None,
+        aggregation: str = 'auto',
+        layer: str | None = None,
+        key_added: str = 'metacell',
+        active_cell_indices: list[int] | None = None,
+        seed: int = 0,
+    ) -> tuple[Callable[..., dict[str, Any]], Callable[[dict[str, Any]], tuple[dict[str, Any], Any]]]:
+        """Group cells into metacells and build a dataset of their aggregated
+        profiles; see :mod:`skopia.metacells`.
+
+        Returns ``(compute_fn, finish)``. ``finish(result)`` writes the
+        membership to ``obs[key_added]`` of this dataset (the metacell's id,
+        NaN outside the cell mask) and returns ``(summary, metacells)``:
+        the second is a new AnnData for the caller to register as its own
+        dataset, since nothing computed on the cells applies to it.
+
+        Args:
+            mode: ``similarity`` (walktrap on a kNN graph, n / gamma groups)
+                or ``annotation`` (one metacell per combination of
+                ``group_by`` labels: a pseudobulk).
+            gamma: cells per metacell, ``similarity`` only. None takes
+                ``metacell_defaults()['suggested']``.
+            group_by: label columns, ``annotation`` only.
+            within: label columns no metacell may mix (per sample, per cell
+                type), ``similarity`` only.
+            purity_columns: label columns to report purity for (the share
+                of a metacell's cells carrying its majority label), besides
+                ``group_by`` / ``within``.
+            graph_key: obsp connectivity graph; None uses the default graph.
+            aggregation: ``sum`` of raw counts (the ``counts`` layer, else an
+                integer ``X``), ``mean`` of ``X`` as it stands, or ``auto``:
+                sum when raw counts exist, else mean.
+            layer: the matrix to aggregate, overriding that choice (``X`` or
+                a layer name).
+            active_cell_indices: only these cells are grouped.
+
+        The new dataset holds, per metacell: the aggregate in ``X`` (and in
+        ``layers['counts']`` for a sum), ``n_cells``, each label column's
+        majority label, each numeric column's mean over the member cells
+        (a boolean becomes the share of True), and the mean position in
+        every numeric ``.obsm``.
+        """
+        from skopia import metacells as mc  # noqa: PLC0415
+
+        if mode not in ('similarity', 'annotation'):
+            raise ValueError(f"mode must be 'similarity' or 'annotation', got {mode!r}")
+        cells = self._validate_cell_indices(active_cell_indices)
+        scope = np.arange(self.n_cells) if cells is None else np.asarray(cells)
+        how, matrix_name = self._metacell_source(aggregation, layer)
+        if not isinstance(key_added, str) or not key_added.strip():
+            raise ValueError("Column name must not be empty.")
+        key = key_added.strip()
+        if self._subset_owning_column(key) is not None:
+            raise ValueError(f"'{key}' is the membership column of a saved subset; choose another column name.")
+        purity_cols = self._label_columns(purity_columns, 'purity_columns')
+
+        gamma_source = None
+        graph = None
+        codes_within = None
+        label_arrays: list[np.ndarray] = []
+        label_orders: list[list[str] | None] = []
+        if mode == 'annotation':
+            group_cols = self._label_columns(group_by, 'group_by')
+            if not group_cols:
+                raise ValueError("group_by: name at least one label column to group the cells by.")
+            within_cols: list[str] = []
+            for name in group_cols:
+                col = self.adata.obs[name]
+                label_arrays.append(col.astype(str).to_numpy()[scope])
+                label_orders.append(
+                    [str(c) for c in col.cat.categories] if isinstance(col.dtype, pd.CategoricalDtype) else None)
+            gamma_used = None
+        else:
+            group_cols = []
+            within_cols = self._label_columns(within, 'within')
+            if graph_key:
+                self._require_graph(graph_key)
+                source_graph = graph_key
+            else:
+                source_graph = self._default_graph_key()
+                if source_graph not in self.adata.obsp:
+                    raise ValueError(
+                        "Grouping cells by similarity reads a neighbor graph and this dataset has none: "
+                        "run Neighbors first, or group by annotation.")
+            if gamma is None:
+                gamma_used = float(self.metacell_defaults(active_cell_indices)['suggested']['gamma'])
+                gamma_source = 'suggested'
+            else:
+                gamma_used = float(gamma)
+                gamma_source = 'given'
+            if not gamma_used > 1:
+                raise ValueError(f"gamma must be above 1 (cells per metacell), got {gamma_used}")
+            # Snapshot the graph: the job must not see a Neighbors re-run.
+            graph = self.adata.obsp[source_graph].tocsr()
+            graph = graph[scope][:, scope] if cells is not None else graph.copy()
+            if within_cols:
+                codes_within, _ = mc.partition_labels(
+                    [self.adata.obs[c].astype(str).to_numpy()[scope] for c in within_cols])
+
+        n_obs, n_vars = self.n_cells, self.n_genes
+        params: dict[str, Any] = {'mode': mode, 'aggregation': how, 'layer': matrix_name, 'key_added': key}
+        if mode == 'annotation':
+            params['group_by'] = group_cols
+        else:
+            params['gamma'] = int(gamma_used) if float(gamma_used).is_integer() else gamma_used
+            params['seed'] = int(seed)
+            if within_cols:
+                params['within'] = within_cols
+            if graph_key:
+                params['graph_key'] = graph_key
+        if purity_cols:
+            params['purity_columns'] = purity_cols
+
+        def compute_fn(report: Callable[[float, str], None] | None = None) -> dict[str, Any]:
+            if mode == 'annotation':
+                labels, combos = mc.partition_labels(label_arrays, label_orders)
+                return {'labels': labels, 'combos': combos}
+            labels = mc.partition_graph(graph, gamma_used, within=codes_within, seed=int(seed), report=report)
+            return {'labels': labels, 'combos': None}
+
+        def finish(result: dict[str, Any]) -> tuple[dict[str, Any], Any]:
+            if self.n_cells != n_obs or self.n_genes != n_vars:
+                raise ValueError("The dataset changed while the metacells were being built; run it again.")
+            from datetime import datetime, timezone  # noqa: PLC0415
+
+            from scipy.sparse import csr_matrix  # noqa: PLC0415
+
+            labels = np.asarray(result['labels'], dtype=np.int64)
+            n_meta = int(labels.max()) + 1
+            src = self.adata.X if matrix_name == 'X' else self.adata.layers[matrix_name]
+            rows = src[scope] if cells is not None else src
+            agg = csr_matrix(mc.aggregate(rows, labels, how), dtype=np.float32)
+
+            sizes = np.bincount(labels, minlength=n_meta)
+            combos = result['combos']
+            names = ([' | '.join(c) for c in combos] if combos is not None
+                     else [f'mc_{i}' for i in range(n_meta)])
+            obs = pd.DataFrame({'metacell_id': np.arange(n_meta), 'n_cells': sizes}, index=pd.Index(names))
+            want_purity = set(purity_cols) | set(within_cols) | set(group_cols)
+            purity: dict[str, float] = {}
+            colors: dict[str, list[str]] = {}
+            for name in self.adata.obs.columns:
+                name = str(name)
+                if name == key or name.startswith(SUBSET_OBS_PREFIX) or name in obs.columns:
+                    continue
+                col = self.adata.obs[name]
+                kind = self._obs_kind(col)
+                if kind in ('categorical', 'string'):
+                    cat = col if kind == 'categorical' else col.astype('category')
+                    cats = [str(c) for c in cat.cat.categories]
+                    # A column with a label per cell (barcodes) has no majority worth keeping.
+                    if kind == 'string' and len(cats) > max(50, n_meta):
+                        continue
+                    top, share = mc.majority(cat.cat.codes.to_numpy()[scope], labels, len(cats))
+                    obs[name] = pd.Categorical.from_codes(top, categories=cats)
+                    if name in want_purity:
+                        obs[f'{name}_purity'] = share
+                        purity[name] = float(np.nanmean(share))
+                    palette = self.adata.uns.get(f'{name}_colors')
+                    if kind == 'categorical' and palette is not None and len(palette) == len(cats):
+                        colors[name] = [str(c) for c in palette]
+                elif kind in ('boolean', 'integer', 'float'):
+                    vals = col.to_numpy(dtype=np.float64, na_value=np.nan)[scope]
+                    obs[name] = mc.group_means(vals, labels)
+                    if kind == 'boolean' and name in want_purity:
+                        share = np.maximum(obs[name].to_numpy(), 1 - obs[name].to_numpy())
+                        obs[f'{name}_purity'] = share
+                        purity[name] = float(np.nanmean(share))
+
+            metacells = anndata.AnnData(X=agg, obs=obs, var=self.adata.var.copy())
+            if how == 'sum':
+                metacells.layers['counts'] = agg.copy()
+            registry = self.adata.uns.get('skopia_score_matrices')
+            carried: dict[str, Any] = {}
+            for okey in self.adata.obsm.keys():
+                arr = self.adata.obsm[okey]
+                if not isinstance(arr, np.ndarray) or arr.ndim != 2 or arr.dtype.kind not in 'fiu':
+                    continue
+                metacells.obsm[str(okey)] = mc.group_means(arr[scope], labels).astype(np.float32)
+                if isinstance(registry, Mapping) and okey in registry:
+                    carried[str(okey)] = self._plain(registry[okey])
+            if carried:
+                metacells.uns['skopia_score_matrices'] = carried
+            for name, palette in colors.items():
+                metacells.uns[f'{name}_colors'] = palette
+            record = {
+                'source': self.filepath.name, 'mode': mode, 'aggregation': how, 'source_matrix': matrix_name,
+                'n_source_cells': int(len(scope)), 'key_added': key,
+                'created_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+            }
+            if mode == 'annotation':
+                record['group_by'] = list(group_cols)
+            else:
+                record['gamma'] = params['gamma']
+                record['graph'] = source_graph
+                if within_cols:
+                    record['within'] = list(within_cols)
+            metacells.uns['skopia_metacells'] = record
+
+            membership = np.full(n_obs, np.nan, dtype=np.float64)
+            membership[scope] = labels
+            self.adata.obs[key] = membership
+
+            summary: dict[str, Any] = {
+                'status': 'completed',
+                'mode': mode,
+                'key_added': key,
+                'n_metacells': n_meta,
+                'n_cells': int(len(scope)),
+                'gamma': params.get('gamma'),
+                'gamma_source': gamma_source,
+                'group_by': list(group_cols) or None,
+                'within': list(within_cols) or None,
+                'aggregation': how,
+                'source_matrix': matrix_name,
+                'sizes': mc.size_summary(labels),
+                'purity': purity,
+            }
+            if how == 'sum':
+                summary['median_counts'] = float(np.median(np.asarray(agg.sum(axis=1)).ravel()))
+            self._log_action('metacells', params, {
+                k: summary[k] for k in ('n_metacells', 'n_cells', 'key_added', 'aggregation', 'source_matrix')
+            }, subset=cells)
+            return summary, metacells
+
+        return compute_fn, finish
+
+    # =========================================================================
     # Diffusion maps and pseudotime
     # =========================================================================
 

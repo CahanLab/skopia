@@ -538,6 +538,66 @@ def merge_spots(request: MergeSpotsRequest, dataset: str | None = Query(None)):
     return {"slot": request.slot, **stats, **new_adaptor.get_schema()}
 
 
+class MetacellDefaultsRequest(BaseModel):
+    active_cell_indices: list[int] | None = None
+
+
+@router.post("/metacells/defaults")
+def metacell_defaults(request: MetacellDefaultsRequest, dataset: str | None = Query(None)):
+    """Suggested cells per metacell (and why), the counts source, the label columns."""
+    adaptor = get_adaptor(dataset)
+    try:
+        return adaptor.metacell_defaults(request.active_cell_indices)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+class MetacellsRequest(BaseModel):
+    """Group cells into metacells and load their aggregated profiles as a new dataset."""
+    mode: str = 'similarity'          # 'similarity' | 'annotation'
+    gamma: float | None = None        # cells per metacell; None takes the suggestion
+    group_by: list[str] | None = None
+    within: list[str] | None = None
+    purity_columns: list[str] | None = None
+    graph_key: str | None = None
+    aggregation: str = 'auto'         # 'auto' | 'sum' | 'mean'
+    layer: str | None = None
+    key_added: str = 'metacell'
+    active_cell_indices: list[int] | None = None
+    seed: int = 0
+    slot: str | None = None
+
+
+@router.post("/metacells", status_code=202)
+def run_metacells(request: MetacellsRequest, dataset: str | None = Query(None)):
+    """Build metacells (background task). The result is a new dataset in
+    ``slot``, as /spots/merge and /combine make one; the source dataset gains
+    only the membership column."""
+    adaptor = get_adaptor(dataset)
+    if not request.slot:
+        raise HTTPException(status_code=400, detail="Name the slot to load the metacell dataset into.")
+    slot = request.slot
+    try:
+        compute_fn, finish = adaptor.prepare_metacells(**request.model_dump(exclude={'slot'}))
+    except HTTPException:
+        raise
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    def apply_fn(result: dict[str, Any]) -> dict[str, Any]:
+        summary, metacells = finish(result)
+        virtual_path = Path(f"{adaptor.filepath.stem}_metacells.h5ad")
+        new_adaptor = DataAdaptor(virtual_path, adata=metacells)
+        new_adaptor.filepath = virtual_path
+        set_adaptor(new_adaptor, slot=slot)
+        return {"slot": slot, "metacells": summary, **new_adaptor.get_schema()}
+
+    task_id = task_manager.submit(compute_fn, apply_fn)
+    return {"task_id": task_id, "status": "running"}
+
+
 @router.get("/datasets")
 def get_datasets():
     """List all loaded dataset slots with basic info."""
