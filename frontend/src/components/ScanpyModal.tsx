@@ -413,6 +413,13 @@ const SCANPY_FUNCTIONS: Record<string, CategoryDef> = {
         custom: true,
         params: [],
       },
+      metacells: {
+        label: 'Metacells',
+        description: 'Group highly similar cells into metacells and aggregate their profiles into a new, smaller dataset in its own tab. Group by similarity (walktrap on the kNN graph, a chosen number of cells per metacell, optionally kept within a sample or cell type) or by annotation (one metacell per combination of labels: a pseudobulk). Sums raw counts or averages the current matrix. This dataset gains only a membership column. Opens the Metacells tool.',
+        prerequisites: [],
+        custom: true,
+        params: [],
+      },
       downsample: {
         label: 'Downsample',
         description: 'Pick a random subset of cells — a count or a percent — and select it. The sample is an ordinary selection, so Mask, Delete, Invert and Set Active all apply. Lasso a dominant cluster first to thin only that cluster and leave the rest untouched. Opens the Downsample tool.',
@@ -910,7 +917,7 @@ interface BooleanColumn {
 }
 
 export default function ScanpyModal() {
-  const { isScanpyModalOpen, setScanpyModalOpen, setMultiContourModalOpen, setDefineSectionsOpen, setLigRecModalOpen, setNeighborhoodModalOpen, setTerritoryPanelOpen, setAssignTerritoriesOpen, setGeneNmfModalOpen, setMetaProgramsModalOpen, setEnrichmentSource, setLocalizeModalOpen, setMergeSpotsModalOpen, setDownsampleModalOpen, setStemFinderModalOpen, setCnvModalOpen, setPseudotimeModalOpen, setEmbeddingDims, schema, setSchema, scanpyActionHistory, addScanpyAction, activeCellMask, activeSubsetName, setActiveSubsetName, resetActiveCells, refreshObsSummaries, setColorBy, setEmbedding, setSelectedEmbedding, selectedGenes, setExpressionData, setBivariateData, clearSelection } = useStore()
+  const { isScanpyModalOpen, setScanpyModalOpen, setMultiContourModalOpen, setDefineSectionsOpen, setLigRecModalOpen, setNeighborhoodModalOpen, setTerritoryPanelOpen, setAssignTerritoriesOpen, setGeneNmfModalOpen, setMetaProgramsModalOpen, setEnrichmentSource, setLocalizeModalOpen, setMergeSpotsModalOpen, setDownsampleModalOpen, setStemFinderModalOpen, setCnvModalOpen, setMetacellsModalOpen, setPseudotimeModalOpen, setEmbeddingDims, schema, setSchema, scanpyActionHistory, addScanpyAction, activeCellMask, activeSubsetName, setActiveSubsetName, resetActiveCells, refreshObsSummaries, setColorBy, setEmbedding, setSelectedEmbedding, selectedGenes, setExpressionData, setBivariateData, clearSelection } = useStore()
   const activeTaskId = useStore((state) => state.activeTaskId)
   const setActiveTaskId = useStore((state) => state.setActiveTaskId)
   const setComparisonGroup1 = useStore((state) => state.setComparisonGroup1)
@@ -3255,6 +3262,13 @@ export default function ScanpyModal() {
               onClick={() => { setStemFinderModalOpen(true); setScanpyModalOpen(false) }}
             >
               Open Differentiation tool…
+            </button>
+          ) : selectedFunction === 'metacells' ? (
+            <button
+              style={styles.runButton}
+              onClick={() => { setMetacellsModalOpen(true); setScanpyModalOpen(false) }}
+            >
+              Open Metacells tool…
             </button>
           ) : selectedFunction === 'cnv' ? (
             <button
