@@ -6,6 +6,12 @@
  *  such as the sample), or by annotation (one metacell per combination of
  *  labels: a pseudobulk). Either way the result opens in its own tab as an
  *  ordinary dataset, and the source gains only the membership column.
+ *
+ *  Label combinations differ in size by orders of magnitude, so by
+ *  annotation the dialog shows the group sizes as soon as columns are
+ *  picked and offers a floor, an equal number of cells per group and a
+ *  common depth. The preview is the backend's own plan for the form as it
+ *  stands (POST /api/metacells/groups), never a count made here.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -16,7 +22,8 @@ import { indicesFromMask } from '../lib/cellSubsets'
 import NumberInput from './NumberInput'
 import TaskProgress from './TaskProgress'
 import {
-  expectedMetacells, gammaReason, metacellBlocker, metacellRequest, metacellSummaryLines,
+  expectedMetacells, gammaReason, groupsRequest, metacellBlocker, metacellGroupLines, metacellRequest,
+  metacellSummaryLines, type MetacellGroups,
   type MetacellAggregation, type MetacellDefaults, type MetacellForm, type MetacellMode, type MetacellSummary,
 } from '../lib/metacells'
 
@@ -88,6 +95,10 @@ const tab = (on: boolean) => ({
 
 type GraphInfo = { key: string; label: string }
 
+/** The floor a fresh dialog starts from; equals the backend's `min_cells`
+ *  default (prepare_metacells), which a test pins to the route's. */
+const DEFAULT_MIN_CELLS = 10
+
 /** Ordered multi-pick over label columns: the order clicked is the order used. */
 function ColumnPills({ columns, picked, onChange, testId }: {
   columns: string[]; picked: string[]; onChange: (next: string[]) => void; testId: string
@@ -126,6 +137,13 @@ export default function MetacellsModal() {
   const [purityColumns, setPurityColumns] = useState<string[]>([])
   const [aggregation, setAggregation] = useState<MetacellAggregation>('auto')
   const [keyAdded, setKeyAdded] = useState('metacell')
+  const [minCells, setMinCells] = useState(DEFAULT_MIN_CELLS)
+  const [equalCells, setEqualCells] = useState(false)
+  const [cellsPerGroup, setCellsPerGroup] = useState<number | null>(null)
+  const [matchDepth, setMatchDepth] = useState(false)
+  const [seed, setSeed] = useState(0)
+  const [groups, setGroups] = useState<MetacellGroups | null>(null)
+  const [groupsError, setGroupsError] = useState<string | null>(null)
 
   const [defaults, setDefaults] = useState<MetacellDefaults | null>(null)
   const [graphs, setGraphs] = useState<GraphInfo[]>([])
@@ -153,6 +171,8 @@ export default function MetacellsModal() {
     setError(null); setSummary(null); setProgress(null); setTaskId(null); setBusy(false)
     setDefaults(null); setGamma(null); setWithin([]); setGroupBy([]); setPurityColumns([])
     setGraphKey(''); setAggregation('auto'); setKeyAdded('metacell'); setMode('similarity')
+    setMinCells(DEFAULT_MIN_CELLS); setEqualCells(false); setCellsPerGroup(null); setMatchDepth(false); setSeed(0)
+    setGroups(null); setGroupsError(null)
     let stale = false
     const opened = useStore.getState()
     const slot = opened.activeSlot
@@ -187,11 +207,45 @@ export default function MetacellsModal() {
     return () => window.removeEventListener('keydown', onKey)
   }, [isOpen, close])
 
-  const form: MetacellForm = useMemo(
-    () => ({ mode, gamma, graphKey, within, groupBy, purityColumns, aggregation, keyAdded }),
-    [mode, gamma, graphKey, within, groupBy, purityColumns, aggregation, keyAdded])
+  const sums = defaults ? (aggregation === 'auto' ? defaults.aggregation : aggregation) === 'sum' : true
 
-  const blocker = metacellBlocker(form, defaults)
+  // Depth matching thins counts, so a ticked box means nothing while the run
+  // averages: the form carries it only when the run sums.
+  const form: MetacellForm = useMemo(
+    () => ({
+      mode, gamma, graphKey, within, groupBy, purityColumns, aggregation, keyAdded,
+      minCells, equalCells, cellsPerGroup, matchDepth: matchDepth && sums, seed,
+    }),
+    [mode, gamma, graphKey, within, groupBy, purityColumns, aggregation, keyAdded,
+     minCells, equalCells, cellsPerGroup, matchDepth, sums, seed])
+
+  // The group sizes and the plan for the form as it stands. Keyed on the
+  // request body, so a change that does not alter the request (the column
+  // name, a similarity option) does not refetch; reads the pinned source,
+  // never activeSlot, for the reason given above.
+  const groupsBody = isOpen && mode === 'annotation' && groupBy.length > 0 && !summary
+    ? JSON.stringify(groupsRequest(form)) : null
+  useEffect(() => {
+    if (groupsBody === null) { setGroups(null); setGroupsError(null); return }
+    let stale = false
+    const timer = setTimeout(() => {
+      const { slot, indices } = source.current
+      fetch(appendDataset('/api/metacells/groups', slot), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...JSON.parse(groupsBody), active_cell_indices: indices }),
+      })
+        .then(async (res) => {
+          const data = await res.json()
+          if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `HTTP ${res.status}`)
+          return data as MetacellGroups
+        })
+        .then((g) => { if (!stale) { setGroups(g); setGroupsError(null) } })
+        .catch((e) => { if (!stale) { setGroups(null); setGroupsError((e as Error).message) } })
+    }, 200)
+    return () => { stale = true; clearTimeout(timer) }
+  }, [groupsBody])
+
+  const blocker = metacellBlocker(form, defaults, groups)
 
   const run = useCallback(async () => {
     const { slot: from, indices } = source.current
@@ -239,7 +293,6 @@ export default function MetacellsModal() {
 
   const columns = defaults?.label_columns ?? []
   const usedGamma = gamma ?? defaults?.suggested.gamma ?? 20
-  const sums = defaults ? (aggregation === 'auto' ? defaults.aggregation : aggregation) === 'sum' : true
   const purityChoices = columns.filter((c) => !(mode === 'annotation' ? groupBy : within).includes(c))
 
   return (
@@ -264,6 +317,9 @@ export default function MetacellsModal() {
               <div style={{ ...dark.hint, marginTop: 10 }}>
                 Each metacell carries n_cells. Metacells of very different size are not equally reliable; skopia's
                 tests do not weight by size, so check that a result does not hinge on the smallest ones.
+                {summary.balance?.cells_per_group != null
+                  ? ' Each profile here is one random draw of its group: a different seed gives a different draw, and the spread between draws is the noise of this choice.'
+                  : ''}
               </div>
             </>
           ) : (
@@ -330,6 +386,87 @@ export default function MetacellsModal() {
                 <>
                   <div style={dark.label}>Group cells by</div>
                   <ColumnPills columns={columns} picked={groupBy} onChange={setGroupBy} testId="metacells-groupby" />
+                  {groupBy.length > 0 && (
+                    <div style={{ ...dark.hint, color: groupsError || groups?.error ? '#ff8fa3' : '#9fb8c9' }}
+                         data-testid="metacells-groups">
+                      {groupsError ?? (groups
+                        ? [...metacellGroupLines(groups), ...(groups.error ? [groups.error] : [])].map((line, i) => (
+                          <div key={i} style={i === 0 ? { color: '#9fb8c9' } : undefined}>{line}</div>
+                        ))
+                        : 'Counting the cells in each group…')}
+                    </div>
+                  )}
+
+                  <div style={dark.label}>Group size</div>
+                  <div style={dark.row}>
+                    <span>Leave out groups under</span>
+                    <NumberInput style={{ ...dark.input, width: 70 }} min={1} step={1} value={minCells} disabled={busy}
+                                 data-testid="metacells-min-cells"
+                                 onChange={(e) => {
+                                   const v = Math.floor(Number(e.target.value))
+                                   setMinCells(Number.isFinite(v) && v >= 1 ? v : 1)
+                                 }} />
+                    <span>cells</span>
+                  </div>
+                  <div style={dark.row}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                      <input type="checkbox" checked={equalCells} disabled={busy} data-testid="metacells-equal-cells"
+                             onChange={(e) => setEqualCells(e.target.checked)} />
+                      Same number of cells in every group
+                    </label>
+                    {equalCells && (
+                      <>
+                        <NumberInput style={{ ...dark.input, width: 70 }} min={1} step={1} disabled={busy}
+                                     data-testid="metacells-cells-per-group"
+                                     value={cellsPerGroup ?? groups?.cells_per_group ?? ''}
+                                     onChange={(e) => {
+                                       const v = Math.floor(Number(e.target.value))
+                                       setCellsPerGroup(Number.isFinite(v) && v >= 1 ? v : null)
+                                     }} />
+                        <span>cells</span>
+                        {cellsPerGroup != null && (
+                          <span style={{ ...pill(false), marginLeft: 'auto' }} onClick={() => setCellsPerGroup(null)}>
+                            use smallest group
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </div>
+                  <div style={dark.hint}>
+                    {equalCells
+                      ? 'That many cells are drawn at random from each group, by default as many as the smallest group has; '
+                        + 'a group with fewer is left out. The membership column marks the cells that went in.'
+                      : 'Off, every cell of a group goes into its profile, so a group of 5 cells and one of 5,000 are '
+                        + 'not equally deep or equally reliable.'}
+                  </div>
+                  <div style={dark.row}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: sums ? 'pointer' : 'default',
+                                    opacity: sums ? 1 : 0.5 }}>
+                      <input type="checkbox" checked={matchDepth && sums} disabled={busy || !sums}
+                             data-testid="metacells-match-depth"
+                             onChange={(e) => setMatchDepth(e.target.checked)} />
+                      Same total counts in every profile
+                    </label>
+                  </div>
+                  <div style={dark.hint}>
+                    {sums
+                      ? 'Counts are removed at random from each summed profile until all match the shallowest, as if '
+                        + 'each had been sequenced to that depth. Equal cells do not give equal depth: cell types '
+                        + 'differ in RNA content and samples in sequencing depth.'
+                      : 'Needs summed raw counts: this run averages the matrix.'}
+                  </div>
+                  {(equalCells || (matchDepth && sums)) && (
+                    <div style={dark.row}>
+                      <span>Seed</span>
+                      <NumberInput style={{ ...dark.input, width: 70 }} min={0} step={1} value={seed} disabled={busy}
+                                   data-testid="metacells-seed"
+                                   onChange={(e) => {
+                                     const v = Math.floor(Number(e.target.value))
+                                     setSeed(Number.isFinite(v) && v >= 0 ? v : 0)
+                                   }} />
+                      <span style={{ color: '#888' }}>same seed, same cells and counts</span>
+                    </div>
+                  )}
                 </>
               )}
 

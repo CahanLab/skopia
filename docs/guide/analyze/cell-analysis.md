@@ -155,9 +155,9 @@ Each graph is scaled so its largest edge weight is 1 before weighting, so graphs
 
 ## Downsample
 
-Picks a random subset of cells, a count or a percent, and makes it the selection. The sample is an ordinary selection, so **Mask**, **Delete**, **Invert** and **Set Active** apply to it. To thin one dominant cluster and leave the rest untouched, lasso the cluster, downsample, invert the selection, and mask or delete.
+Picks a random subset of cells, a count or a percent, and makes it the selection. With a label column under **Balance by**, it takes the same number of cells from each label instead. The sample is an ordinary selection, so **Mask**, **Delete**, **Invert** and **Set Active** apply to it. To thin one dominant cluster and leave the rest untouched, lasso the cluster, downsample, invert the selection, and mask or delete.
 
-Click **Open Downsample tool…**, or **Downsample…** on any selection in the Cells panel. The tool samples from **Selected cells**, **Active (unmasked) cells** or **All cells**; **Keep** takes a number of cells or a percent of the pool; **Seed** is an integer, blank draws one, and the seed used is reported so the same seed gives the same cells. Nothing is written to the dataset. See [Select, mask and delete](../cells/selecting.md).
+Click **Open Downsample tool…**, or **Downsample…** on any selection in the Cells panel. The tool samples from **Selected cells**, **Active (unmasked) cells** or **All cells**; **Keep** takes a number of cells or a percent of the pool; with **Balance by** set it is the number of cells per label, blank meaning as many as the smallest label has, and labels with fewer cells are left out or kept whole as you choose; **Seed** is an integer, blank draws one, and the seed used is reported so the same seed gives the same cells. Nothing is written to the dataset. See [Select, mask and delete](../cells/selecting.md).
 
 ## Embedding from .obs
 

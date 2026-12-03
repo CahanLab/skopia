@@ -52,8 +52,12 @@ After **Label cells**, **Open Diff Exp ▸** opens differential expression with 
 | Field | What it does |
 |---|---|
 | **Sample from** | The current selection, the active (unmasked) cells, or all cells. Defaults to the selection when there is one. |
-| **Keep** | A number of **cells** or a **% of pool**. |
+| **Balance by** | Optional label column. The sample then holds the same number of cells from each of the column's labels, counted within the pool. The line below the field gives the number of labels and the smallest and largest. Cells without a label are left out. |
+| **Keep** / **Keep per label** | A number of **cells** or a **% of pool**. With **Balance by** set: the number of cells per label; blank takes the smallest label's count, which keeps every label and makes them equal. |
+| **Labels with fewer cells** | With **Balance by** and a number above the smallest label: such labels **are left out**, so the groups in the result are equal, or **are kept whole**, which caps the large labels and leaves the small ones as they are. |
 | **Seed** | An integer. Blank draws one at random; the seed used is reported, and the same seed gives the same cells. |
+
+To balance a dataset across cell types or samples, pick the column under **Balance by**, leave the number blank, then **Invert** and **Mask** or **Delete**, or **Set Active** on the sample itself. The line beside the number says what the selection will hold before you run, for example `4 groups × 100 = 400 cells; 1 group under 100 left out`. A target that would select every cell of the pool is refused, as it is without a column.
 
 The sample is an ordinary selection. To thin one dominant cluster and leave the others intact: lasso the cluster, downsample it, **Invert**, then **Delete** or **Mask** (inverting selects every other cell too, so check what is selected before deleting).
 

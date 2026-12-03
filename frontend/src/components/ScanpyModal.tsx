@@ -415,14 +415,14 @@ const SCANPY_FUNCTIONS: Record<string, CategoryDef> = {
       },
       metacells: {
         label: 'Metacells',
-        description: 'Group highly similar cells into metacells and aggregate their profiles into a new, smaller dataset in its own tab. Group by similarity (walktrap on the kNN graph, a chosen number of cells per metacell, optionally kept within a sample or cell type) or by annotation (one metacell per combination of labels: a pseudobulk). Sums raw counts or averages the current matrix. This dataset gains only a membership column. Opens the Metacells tool.',
+        description: 'Group highly similar cells into metacells and aggregate their profiles into a new, smaller dataset in its own tab. Group by similarity (walktrap on the kNN graph, a chosen number of cells per metacell, optionally kept within a sample or cell type) or by annotation (one metacell per combination of labels: a pseudobulk, optionally with small groups left out, the same number of cells per group and the same total counts per profile). Sums raw counts or averages the current matrix. This dataset gains only a membership column. Opens the Metacells tool.',
         prerequisites: [],
         custom: true,
         params: [],
       },
       downsample: {
         label: 'Downsample',
-        description: 'Pick a random subset of cells — a count or a percent — and select it. The sample is an ordinary selection, so Mask, Delete, Invert and Set Active all apply. Lasso a dominant cluster first to thin only that cluster and leave the rest untouched. Opens the Downsample tool.',
+        description: 'Pick a random subset of cells — a count or a percent — and select it. The sample is an ordinary selection, so Mask, Delete, Invert and Set Active all apply. Lasso a dominant cluster first to thin only that cluster and leave the rest untouched, or pick a label column to take the same number of cells from each label. Opens the Downsample tool.',
         prerequisites: [],
         custom: true,
         params: [],

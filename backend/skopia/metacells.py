@@ -23,6 +23,15 @@ Two ways of grouping, one way of aggregating:
     Sum (raw counts, for any downstream analysis) or mean (normalized values,
     for display) of the member cells.
 
+Groups made from labels differ in size by orders of magnitude, and a profile
+summed over 5 cells is not comparable with one summed over 5,000: it has
+fewer counts, so fewer genes detected and noisier values, and it reflects
+fewer cells' worth of biological variation. ``balance_groups`` gives every
+group the same number of cells (a uniform random draw, never a draw by
+depth: a cell's depth follows its type, its cycle phase and its quality, so
+choosing cells by depth chooses atypical cells). ``thin_counts`` then takes
+care of depth where it belongs, on the summed counts.
+
 Pure: arrays in, arrays out.
 """
 from __future__ import annotations
@@ -266,6 +275,146 @@ def partition_labels(
             k //= len(levels)
         combos.append(tuple(reversed(parts)))
     return labels.astype(np.int64), combos
+
+
+# --- balancing ----------------------------------------------------------------
+
+def balance_plan(
+    sizes: Sequence[int],
+    min_cells: int = 1,
+    cells_per_group: int | str | None = None,
+) -> dict[str, Any]:
+    """Which groups a balanced run keeps and how many cells each gives.
+
+    ``min_cells`` leaves out groups with fewer cells. ``cells_per_group``
+    makes the kept groups equal: ``'min'`` is the smallest group that passed
+    the floor; a number also leaves out every group that cannot supply it,
+    since a group kept whole below it would not be equal. None uses every
+    cell of every kept group.
+    """
+    sizes = np.asarray(sizes, dtype=np.int64)
+    if isinstance(min_cells, bool) or int(min_cells) != min_cells or min_cells < 1:
+        raise ValueError(f"min_cells must be a whole number of at least 1, got {min_cells!r}")
+    floor = int(min_cells)
+    n: int | None = None
+    if cells_per_group is not None and cells_per_group != 'min':
+        if (isinstance(cells_per_group, (str, bool)) or int(cells_per_group) != cells_per_group
+                or cells_per_group < 1):
+            raise ValueError(
+                f"cells_per_group must be 'min' or a whole number of at least 1, got {cells_per_group!r}")
+        n = int(cells_per_group)
+        floor = max(floor, n)
+    keep = sizes >= floor
+    if not keep.any():
+        largest = int(sizes.max()) if len(sizes) else 0
+        raise ValueError(
+            f"No group has {floor:,} cells (the largest has {largest:,}), so nothing would be left.")
+    if cells_per_group == 'min':
+        n = int(sizes[keep].min())
+    return {
+        'keep': keep,
+        'cells_per_group': n,
+        'n_groups': int(len(sizes)),
+        'n_kept': int(keep.sum()),
+        'n_cells': int(sizes.sum()),
+        'n_cells_used': int(keep.sum()) * n if n is not None else int(sizes[keep].sum()),
+    }
+
+
+def balance_groups(
+    labels: np.ndarray,
+    min_cells: int = 1,
+    cells_per_group: int | str | None = None,
+    seed: int = 0,
+) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
+    """Apply ``balance_plan`` to a membership vector.
+
+    Returns (membership, kept, plan): the kept groups renumbered 0.. in
+    their original order with -1 for every cell left out, and the original
+    indices of the kept groups. Cells are drawn uniformly without
+    replacement, group by group from one generator, so a seed fixes them.
+    """
+    labels = np.asarray(labels, dtype=np.int64)
+    plan = balance_plan(np.bincount(labels), min_cells, cells_per_group)
+    kept = np.flatnonzero(plan['keep'])
+    renumber = np.full(len(plan['keep']), -1, dtype=np.int64)
+    renumber[kept] = np.arange(len(kept))
+    out = renumber[labels]
+    n = plan['cells_per_group']
+    if n is not None:
+        rng = np.random.default_rng(seed)
+        order = np.argsort(out, kind='stable')
+        bounds = np.searchsorted(out[order], np.arange(len(kept) + 1))
+        for g in range(len(kept)):
+            members = order[bounds[g]:bounds[g + 1]]
+            if len(members) > n:
+                drop = rng.choice(len(members), size=len(members) - n, replace=False)
+                out[members[drop]] = -1
+    return out, kept, plan
+
+
+#: numpy's multivariate hypergeometric refuses a population of 1e9 or more.
+_DRAW_LIMIT = 1_000_000_000
+#: The deepest total a profile can be thinned to: far enough under the limit
+#: that the pre-thinning in ``_draw_counts`` lands between the two.
+MAX_DEPTH_TARGET = 900_000_000
+
+
+def _draw_counts(counts: np.ndarray, goal: int, rng: np.random.Generator) -> np.ndarray:
+    """``goal`` of the counts, chosen uniformly without replacement."""
+    total = int(counts.sum())
+    if total >= _DRAW_LIMIT:
+        # Keep each count with one probability first, to a total numpy will
+        # take. A uniform subset of a uniform subset is uniform, so the draw
+        # below is as exact as it is for a shallow profile.
+        aim = (goal + _DRAW_LIMIT) / 2
+        while True:
+            kept = rng.binomial(counts, aim / total)
+            if goal <= int(kept.sum()) < _DRAW_LIMIT:
+                counts = kept
+                break
+    return rng.multivariate_hypergeometric(counts, goal, method='marginals')
+
+
+def depth_refusal(totals: np.ndarray, goal: float | None = None) -> str | None:
+    """Why profiles with these totals cannot be thinned to ``goal`` (default
+    the smallest), or None when they can."""
+    totals = np.asarray(totals, dtype=np.float64)
+    goal = float(totals.min()) if goal is None else float(goal)
+    if (totals > goal).any() and goal > MAX_DEPTH_TARGET:
+        return (f"Matching depth draws counts exactly, which works up to {MAX_DEPTH_TARGET:,} counts per "
+                f"profile; the shallowest here has {goal:,.0f}.")
+    return None
+
+
+def thin_counts(X: Any, target: float | None = None, seed: int = 0) -> tuple[sparse.csr_matrix, float]:
+    """Bring every row's total down to ``target`` (default: the smallest
+    row total) by removing counts at random, and return (matrix, target).
+
+    Each row is a draw without replacement of ``target`` of its counts (a
+    multivariate hypergeometric), which is what sequencing that profile to
+    ``target`` reads would have given: every count is equally likely to
+    stay, so the composition is kept in expectation and the totals come out
+    exactly equal. Rows at or under the target are returned unchanged.
+    """
+    out = sparse.csr_matrix(X, dtype=np.float64, copy=True)
+    out.eliminate_zeros()
+    if out.nnz and not np.array_equal(out.data, np.round(out.data)):
+        raise ValueError("Matching depth removes counts one at a time, so it needs whole numbers (raw counts).")
+    totals = np.asarray(out.sum(axis=1)).ravel()
+    goal = float(totals.min()) if target is None else float(target)
+    if not goal >= 1:
+        raise ValueError("Matching depth needs every profile to hold at least one count.")
+    deeper = np.flatnonzero(totals > goal)
+    refusal = depth_refusal(totals, goal)
+    if refusal:
+        raise ValueError(refusal)
+    rng = np.random.default_rng(seed)
+    for i in deeper:
+        lo, hi = out.indptr[i], out.indptr[i + 1]
+        out.data[lo:hi] = _draw_counts(out.data[lo:hi].astype(np.int64), int(goal), rng)
+    out.eliminate_zeros()
+    return out, goal
 
 
 # --- aggregation ------------------------------------------------------------
