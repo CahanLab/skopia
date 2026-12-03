@@ -954,6 +954,71 @@ STRING_COLUMNS_UNS = 'skopia_string_columns'
 #: the app under its previous name carry the old one; the constructor renames
 #: them once (_migrate_legacy_uns_keys), so no other code may spell it.
 UNS_PREFIX = 'skopia_'
+
+
+def _is_nullable_strings(values: Any) -> bool:
+    """True for a pandas ``string`` array, Series or Index (either storage)."""
+    return isinstance(getattr(values, 'dtype', None), pd.StringDtype)
+
+
+def _plain_string_index(index: pd.Index) -> pd.Index:
+    if not _is_nullable_strings(index):
+        return index
+    return pd.Index(index.to_numpy(dtype=object, na_value=np.nan), dtype=object, name=index.name)
+
+
+def _plain_string_columns(frame: pd.DataFrame) -> None:
+    for name in list(frame.columns):
+        col = frame[name]
+        if _is_nullable_strings(col):
+            frame[name] = col.astype(object).where(col.notna(), np.nan)
+
+
+def _plain_strings_in_uns(node: Any) -> Any:
+    if isinstance(node, dict):
+        for key in list(node):
+            node[key] = _plain_strings_in_uns(node[key])
+        return node
+    if isinstance(node, pd.DataFrame):
+        _plain_string_columns(node)
+        node.index = _plain_string_index(node.index)
+        return node
+    # A string array with a gap has no classic h5ad form (an object array
+    # there must hold strings only), so it is left as it is.
+    if _is_nullable_strings(node) and not pd.isna(node).any():
+        return np.asarray(node, dtype=object)
+    return node
+
+
+def plain_strings_for_write(adata: anndata.AnnData) -> None:
+    """Turn pandas ``string`` arrays into object arrays, in place.
+
+    anndata reads a ``nullable-string-array`` (what anndataR writes for every
+    character vector of a converted Seurat object, the cell and gene names
+    included) as a pandas ``string`` array, and ``write_h5ad`` then refuses it
+    unless ``anndata.settings.allow_write_nullable_strings`` is on. Switching
+    that on would write an encoding anndata before 0.11 cannot read. Object
+    arrays are written as ``string-array``, which every version reads, and a
+    missing value in a column survives because the write makes the column a
+    categorical.
+    """
+    # Through obs_names / var_names, so frames in .obsm / .varm follow.
+    if _is_nullable_strings(adata.obs.index):
+        adata.obs_names = _plain_string_index(adata.obs.index)
+    if _is_nullable_strings(adata.var.index):
+        adata.var_names = _plain_string_index(adata.var.index)
+    frames = [adata.obs, adata.var]
+    for mapping in (adata.obsm, adata.varm):
+        frames += [v for v in mapping.values() if isinstance(v, pd.DataFrame)]
+    if adata.raw is not None:
+        raw_var = adata.raw.var
+        raw_var.index = _plain_string_index(raw_var.index)
+        frames.append(raw_var)
+    for frame in frames:
+        _plain_string_columns(frame)
+    _plain_strings_in_uns(adata.uns)
+
+
 LEGACY_UNS_PREFIX = 'xcell_'
 _TEXT_DEFAULTS: dict[str, Any] = {
     'dimX': 0, 'dimY': 1, 'fontSize': 14, 'color': '#ffffff', 'fontWeight': 'normal',
@@ -4575,6 +4640,7 @@ class DataAdaptor:
         """
         # Work with a copy to avoid modifying the live data
         adata_export = self.adata.copy()
+        plain_strings_for_write(adata_export)
 
         # h5ad refuses to write a frame whose index.name is also a column with
         # different values. The name is cosmetic, so drop it rather than let a
