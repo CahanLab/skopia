@@ -11513,6 +11513,92 @@ class DataAdaptor:
                 out.append(name)
         return out
 
+    def _metacell_label_arrays(
+        self, group_cols: list[str], scope: np.ndarray,
+    ) -> tuple[list[np.ndarray], list[list[str] | None]]:
+        """Per grouping column: each scope cell's label, and the column's
+        own category order (None for a column without one)."""
+        arrays: list[np.ndarray] = []
+        orders: list[list[str] | None] = []
+        for name in group_cols:
+            col = self.adata.obs[name]
+            arrays.append(col.astype(str).to_numpy()[scope])
+            orders.append(
+                [str(c) for c in col.cat.categories] if isinstance(col.dtype, pd.CategoricalDtype) else None)
+        return arrays, orders
+
+    #: How many left-out groups a summary names; the count is always exact.
+    _METACELL_LEFT_OUT_SHOWN = 20
+
+    @staticmethod
+    def _metacell_group_rows(combos: list[tuple[str, ...]], sizes: np.ndarray, which: np.ndarray) -> list[dict[str, Any]]:
+        return [{'name': ' | '.join(combos[int(i)]), 'n_cells': int(sizes[int(i)])} for i in which]
+
+    def metacell_groups(
+        self,
+        group_by: list[str] | None = None,
+        min_cells: int = 1,
+        cells_per_group: int | str | None = None,
+        match_depth: bool = False,
+        aggregation: str = 'auto',
+        layer: str | None = None,
+        active_cell_indices: list[int] | None = None,
+        seed: int = 0,
+    ) -> dict[str, Any]:
+        """What grouping by annotation would make with these settings,
+        without making it: how many cells each label combination holds,
+        which combinations ``min_cells`` / ``cells_per_group`` leave out, and
+        (for ``match_depth``) the total every profile would be thinned to.
+
+        The numbers come from the run's own functions and the run's own
+        draw of cells, so they are the run's. A plan that leaves nothing is
+        reported in ``error`` beside the sizes that explain it, not raised:
+        the sizes are what the user needs to fix it.
+        """
+        from skopia import metacells as mc  # noqa: PLC0415
+
+        cells = self._validate_cell_indices(active_cell_indices)
+        scope = np.arange(self.n_cells) if cells is None else np.asarray(cells)
+        group_cols = self._label_columns(group_by, 'group_by')
+        if not group_cols:
+            raise ValueError("group_by: name at least one label column to group the cells by.")
+        how, matrix_name = self._metacell_source(aggregation, layer)
+        labels, combos = mc.partition_labels(*self._metacell_label_arrays(group_cols, scope))
+        sizes = np.bincount(labels)
+        out: dict[str, Any] = {
+            'group_by': group_cols,
+            'n_groups': int(len(sizes)),
+            'n_cells': int(sizes.sum()),
+            'sizes': {'min': int(sizes.min()), 'median': float(np.median(sizes)), 'max': int(sizes.max())},
+            'smallest': self._metacell_group_rows(combos, sizes, np.argsort(sizes, kind='stable')[:5]),
+            'n_kept': None, 'n_left_out': None, 'left_out': [], 'cells_per_group': None,
+            'n_cells_used': None, 'depth': None, 'error': None,
+        }
+        try:
+            if match_depth and how != 'sum':
+                raise ValueError(
+                    "Matching depth thins raw counts, and this run would average "
+                    f"'{matrix_name}'. Name a counts layer and aggregate by sum.")
+            balanced, kept, plan = mc.balance_groups(labels, min_cells, cells_per_group, seed=int(seed))
+        except ValueError as e:
+            out['error'] = str(e)
+            return out
+        gone = np.flatnonzero(~plan['keep'])
+        out.update({
+            'n_kept': plan['n_kept'], 'n_left_out': int(len(gone)),
+            'left_out': self._metacell_group_rows(combos, sizes, gone[:self._METACELL_LEFT_OUT_SHOWN]),
+            'cells_per_group': plan['cells_per_group'], 'n_cells_used': plan['n_cells_used'],
+        })
+        if match_depth:
+            src = self.adata.X if matrix_name == 'X' else self.adata.layers[matrix_name]
+            used = balanced >= 0
+            per_cell = np.asarray(src[scope[used]].sum(axis=1)).ravel()
+            totals = np.bincount(balanced[used], weights=per_cell, minlength=len(kept))
+            out['depth'] = {'target': float(totals.min()), 'median': float(np.median(totals)),
+                            'max': float(totals.max())}
+            out['error'] = mc.depth_refusal(totals)
+        return out
+
     def prepare_metacells(
         self,
         mode: str = 'similarity',
@@ -11526,6 +11612,9 @@ class DataAdaptor:
         key_added: str = 'metacell',
         active_cell_indices: list[int] | None = None,
         seed: int = 0,
+        min_cells: int = 1,
+        cells_per_group: int | str | None = None,
+        match_depth: bool = False,
     ) -> tuple[Callable[..., dict[str, Any]], Callable[[dict[str, Any]], tuple[dict[str, Any], Any]]]:
         """Group cells into metacells and build a dataset of their aggregated
         profiles; see :mod:`skopia.metacells`.
@@ -11555,6 +11644,22 @@ class DataAdaptor:
             layer: the matrix to aggregate, overriding that choice (``X`` or
                 a layer name).
             active_cell_indices: only these cells are grouped.
+            min_cells: ``annotation`` only. A label combination with fewer
+                cells makes no metacell.
+            cells_per_group: ``annotation`` only. Every metacell is the
+                aggregate of this many of its combination's cells, drawn at
+                random (``seed``): ``'min'`` is the smallest combination that
+                passed ``min_cells``, and a number also leaves out the
+                combinations that cannot supply it. None uses every cell.
+            match_depth: ``annotation`` with summed counts only. Thin every
+                profile to the total of the shallowest one
+                (``metacells.thin_counts``).
+
+        Cells that went into no metacell have NaN in ``obs[key_added]``, so
+        that column is the record of which cells a profile is made of. A
+        sampled run adds ``n_cells_available`` (the combination's size) and
+        a depth-matched one ``n_counts_summed`` (the total before thinning)
+        to the new dataset's ``.obs``.
 
         The new dataset holds, per metacell: the aggregate in ``X`` (and in
         ``layers['counts']`` for a sum), ``n_cells``, each label column's
@@ -11579,20 +11684,28 @@ class DataAdaptor:
         gamma_source = None
         graph = None
         codes_within = None
-        label_arrays: list[np.ndarray] = []
-        label_orders: list[list[str] | None] = []
         if mode == 'annotation':
             group_cols = self._label_columns(group_by, 'group_by')
             if not group_cols:
                 raise ValueError("group_by: name at least one label column to group the cells by.")
             within_cols: list[str] = []
-            for name in group_cols:
-                col = self.adata.obs[name]
-                label_arrays.append(col.astype(str).to_numpy()[scope])
-                label_orders.append(
-                    [str(c) for c in col.cat.categories] if isinstance(col.dtype, pd.CategoricalDtype) else None)
+            if match_depth and how != 'sum':
+                raise ValueError(
+                    "Matching depth thins raw counts, and this run would average "
+                    f"'{matrix_name}'. Name a counts layer and aggregate by sum.")
+            label_arrays, label_orders = self._metacell_label_arrays(group_cols, scope)
+            # Partitioning is one pass over the labels, so it is done here:
+            # a floor or a group size no combination reaches is a 400, not a
+            # failed background task.
+            labels_all, combos_all = mc.partition_labels(label_arrays, label_orders)
+            sizes_all = np.bincount(labels_all)
+            plan = mc.balance_plan(sizes_all, min_cells, cells_per_group)
             gamma_used = None
         else:
+            if min_cells != 1 or cells_per_group is not None or match_depth:
+                raise ValueError(
+                    "min_cells, cells_per_group and match_depth apply to grouping by annotation; "
+                    "metacells grouped by similarity take their size from gamma.")
             group_cols = []
             within_cols = self._label_columns(within, 'within')
             if graph_key:
@@ -11621,8 +11734,19 @@ class DataAdaptor:
 
         n_obs, n_vars = self.n_cells, self.n_genes
         params: dict[str, Any] = {'mode': mode, 'aggregation': how, 'layer': matrix_name, 'key_added': key}
+        balanced = False
         if mode == 'annotation':
             params['group_by'] = group_cols
+            balanced = int(min_cells) > 1 or plan['cells_per_group'] is not None
+            if int(min_cells) > 1:
+                params['min_cells'] = int(min_cells)
+            if plan['cells_per_group'] is not None:
+                # the number, not 'min': the record then replays the same groups
+                params['cells_per_group'] = plan['cells_per_group']
+            if match_depth:
+                params['match_depth'] = True
+            if plan['cells_per_group'] is not None or match_depth:
+                params['seed'] = int(seed)
         else:
             params['gamma'] = int(gamma_used) if float(gamma_used).is_integer() else gamma_used
             params['seed'] = int(seed)
@@ -11635,8 +11759,8 @@ class DataAdaptor:
 
         def compute_fn(report: Callable[[float, str], None] | None = None) -> dict[str, Any]:
             if mode == 'annotation':
-                labels, combos = mc.partition_labels(label_arrays, label_orders)
-                return {'labels': labels, 'combos': combos}
+                labels, kept, _ = mc.balance_groups(labels_all, min_cells, cells_per_group, seed=int(seed))
+                return {'labels': labels, 'combos': [combos_all[int(i)] for i in kept], 'kept': kept}
             labels = mc.partition_graph(graph, gamma_used, within=codes_within, seed=int(seed), report=report)
             return {'labels': labels, 'combos': None}
 
@@ -11648,16 +11772,33 @@ class DataAdaptor:
             from scipy.sparse import csr_matrix  # noqa: PLC0415
 
             labels = np.asarray(result['labels'], dtype=np.int64)
+            # -1 marks a cell that goes into no metacell (its combination was
+            # left out, or the draw did not pick it): from here on only the
+            # cells in `used` exist.
+            in_metacell = labels >= 0
+            used = scope[in_metacell]
+            labels = labels[in_metacell]
             n_meta = int(labels.max()) + 1
             src = self.adata.X if matrix_name == 'X' else self.adata.layers[matrix_name]
-            rows = src[scope] if cells is not None else src
+            rows = src[used] if (cells is not None or len(used) != n_obs) else src
             agg = csr_matrix(mc.aggregate(rows, labels, how), dtype=np.float32)
+            depth_target = None
+            summed = None
+            if match_depth:
+                # float64: a float32 row sum is exact only up to 2**24 counts
+                summed = np.asarray(agg.astype(np.float64).sum(axis=1)).ravel()
+                thinned, depth_target = mc.thin_counts(agg, seed=int(seed))
+                agg = csr_matrix(thinned, dtype=np.float32)
 
             sizes = np.bincount(labels, minlength=n_meta)
             combos = result['combos']
             names = ([' | '.join(c) for c in combos] if combos is not None
                      else [f'mc_{i}' for i in range(n_meta)])
             obs = pd.DataFrame({'metacell_id': np.arange(n_meta), 'n_cells': sizes}, index=pd.Index(names))
+            if mode == 'annotation' and plan['cells_per_group'] is not None:
+                obs['n_cells_available'] = sizes_all[np.asarray(result['kept'], dtype=np.int64)]
+            if summed is not None:
+                obs['n_counts_summed'] = summed
             want_purity = set(purity_cols) | set(within_cols) | set(group_cols)
             purity: dict[str, float] = {}
             colors: dict[str, list[str]] = {}
@@ -11673,7 +11814,7 @@ class DataAdaptor:
                     # A column with a label per cell (barcodes) has no majority worth keeping.
                     if kind == 'string' and len(cats) > max(50, n_meta):
                         continue
-                    top, share = mc.majority(cat.cat.codes.to_numpy()[scope], labels, len(cats))
+                    top, share = mc.majority(cat.cat.codes.to_numpy()[used], labels, len(cats))
                     obs[name] = pd.Categorical.from_codes(top, categories=cats)
                     if name in want_purity:
                         obs[f'{name}_purity'] = share
@@ -11682,7 +11823,7 @@ class DataAdaptor:
                     if kind == 'categorical' and palette is not None and len(palette) == len(cats):
                         colors[name] = [str(c) for c in palette]
                 elif kind in ('boolean', 'integer', 'float'):
-                    vals = col.to_numpy(dtype=np.float64, na_value=np.nan)[scope]
+                    vals = col.to_numpy(dtype=np.float64, na_value=np.nan)[used]
                     obs[name] = mc.group_means(vals, labels)
                     if kind == 'boolean' and name in want_purity:
                         share = np.maximum(obs[name].to_numpy(), 1 - obs[name].to_numpy())
@@ -11698,7 +11839,7 @@ class DataAdaptor:
                 arr = self.adata.obsm[okey]
                 if not isinstance(arr, np.ndarray) or arr.ndim != 2 or arr.dtype.kind not in 'fiu':
                     continue
-                metacells.obsm[str(okey)] = mc.group_means(arr[scope], labels).astype(np.float32)
+                metacells.obsm[str(okey)] = mc.group_means(arr[used], labels).astype(np.float32)
                 if isinstance(registry, Mapping) and okey in registry:
                     carried[str(okey)] = self._plain(registry[okey])
             if carried:
@@ -11710,8 +11851,24 @@ class DataAdaptor:
                 'n_source_cells': int(len(scope)), 'key_added': key,
                 'created_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
             }
+            balance = None
             if mode == 'annotation':
                 record['group_by'] = list(group_cols)
+                gone = np.flatnonzero(~plan['keep'])
+                for name in ('min_cells', 'cells_per_group', 'match_depth', 'seed'):
+                    if name in params:
+                        record[name] = params[name]
+                if len(gone):
+                    record['groups_left_out'] = [' | '.join(combos_all[int(i)]) for i in gone]
+                if depth_target is not None:
+                    record['depth_target'] = depth_target
+                if balanced:
+                    balance = {
+                        'min_cells': int(min_cells), 'cells_per_group': plan['cells_per_group'],
+                        'n_groups': plan['n_groups'], 'n_kept': plan['n_kept'], 'n_left_out': int(len(gone)),
+                        'left_out': self._metacell_group_rows(
+                            combos_all, sizes_all, gone[:self._METACELL_LEFT_OUT_SHOWN]),
+                    }
             else:
                 record['gamma'] = params['gamma']
                 record['graph'] = source_graph
@@ -11720,7 +11877,7 @@ class DataAdaptor:
             metacells.uns['skopia_metacells'] = record
 
             membership = np.full(n_obs, np.nan, dtype=np.float64)
-            membership[scope] = labels
+            membership[used] = labels
             self.adata.obs[key] = membership
 
             summary: dict[str, Any] = {
@@ -11728,7 +11885,8 @@ class DataAdaptor:
                 'mode': mode,
                 'key_added': key,
                 'n_metacells': n_meta,
-                'n_cells': int(len(scope)),
+                'n_cells': int(len(used)),
+                'n_cells_available': int(len(scope)),
                 'gamma': params.get('gamma'),
                 'gamma_source': gamma_source,
                 'group_by': list(group_cols) or None,
@@ -11737,9 +11895,11 @@ class DataAdaptor:
                 'source_matrix': matrix_name,
                 'sizes': mc.size_summary(labels),
                 'purity': purity,
+                'balance': balance,
+                'depth_target': depth_target,
             }
             if how == 'sum':
-                summary['median_counts'] = float(np.median(np.asarray(agg.sum(axis=1)).ravel()))
+                summary['median_counts'] = float(np.median(np.asarray(agg.astype(np.float64).sum(axis=1)).ravel()))
             self._log_action('metacells', params, {
                 k: summary[k] for k in ('n_metacells', 'n_cells', 'key_added', 'aggregation', 'source_matrix')
             }, subset=cells)

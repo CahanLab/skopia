@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  expectedMetacells, gammaReason, metacellBlocker, metacellRequest, metacellSummaryLines,
-  type MetacellDefaults, type MetacellForm, type MetacellSummary,
+  expectedMetacells, gammaReason, groupsRequest, metacellBlocker, metacellGroupLines, metacellRequest,
+  metacellSummaryLines,
+  type MetacellDefaults, type MetacellForm, type MetacellGroups, type MetacellSummary,
 } from './metacells'
 
 const defaults: MetacellDefaults = {
@@ -17,6 +18,15 @@ const defaults: MetacellDefaults = {
 const form: MetacellForm = {
   mode: 'similarity', gamma: null, graphKey: '', within: [], groupBy: [], purityColumns: [],
   aggregation: 'auto', keyAdded: 'metacell',
+  minCells: 1, equalCells: false, cellsPerGroup: null, matchDepth: false, seed: 0,
+}
+
+const groups: MetacellGroups = {
+  group_by: ['celltype', 'sample'], n_groups: 12, n_cells: 67587,
+  sizes: { min: 3, median: 180, max: 4210 },
+  smallest: [{ name: 'T | s3', n_cells: 3 }, { name: 'B | s1', n_cells: 8 }, { name: 'NK | s2', n_cells: 25 }],
+  n_kept: 10, n_left_out: 2, left_out: [{ name: 'T | s3', n_cells: 3 }, { name: 'B | s1', n_cells: 8 }],
+  cells_per_group: 25, n_cells_used: 250, depth: null, error: null,
 }
 
 describe('gammaReason', () => {
@@ -92,5 +102,78 @@ describe('summary', () => {
   it('estimates the metacell count', () => {
     expect(expectedMetacells(9186, 20)).toBe(459)
     expect(expectedMetacells(5, 20)).toBe(1)
+  })
+})
+
+describe('balanced annotation runs', () => {
+  const ann = { ...form, mode: 'annotation' as const, groupBy: ['celltype', 'sample'] }
+  it('sends the balance options only when they are set, and only by annotation', () => {
+    expect(metacellRequest({ ...ann, minCells: 10 })).toMatchObject({ min_cells: 10 })
+    expect(metacellRequest(ann)).not.toHaveProperty('min_cells')
+    expect(metacellRequest(ann)).not.toHaveProperty('cells_per_group')
+    expect(metacellRequest(ann)).not.toHaveProperty('seed')
+    // a blank number means the smallest group
+    expect(metacellRequest({ ...ann, equalCells: true, seed: 4 })).toMatchObject({ cells_per_group: 'min', seed: 4 })
+    expect(metacellRequest({ ...ann, equalCells: true, cellsPerGroup: 50 })).toMatchObject({ cells_per_group: 50, seed: 0 })
+    // the number is remembered but not sent while the box is off
+    expect(metacellRequest({ ...ann, cellsPerGroup: 50 })).not.toHaveProperty('cells_per_group')
+    expect(metacellRequest({ ...ann, matchDepth: true })).toMatchObject({ match_depth: true, seed: 0 })
+    const sim = metacellRequest({ ...form, minCells: 10, equalCells: true, matchDepth: true })
+    for (const k of ['min_cells', 'cells_per_group', 'match_depth', 'seed']) expect(sim).not.toHaveProperty(k)
+  })
+  it('asks for the preview with the same settings as the run', () => {
+    const f = { ...ann, minCells: 10, equalCells: true, matchDepth: true, aggregation: 'sum' as const, seed: 2 }
+    expect(groupsRequest(f)).toEqual({
+      group_by: ['celltype', 'sample'], min_cells: 10, cells_per_group: 'min', match_depth: true,
+      aggregation: 'sum', seed: 2,
+    })
+    expect(groupsRequest(ann)).toEqual({
+      group_by: ['celltype', 'sample'], min_cells: 1, cells_per_group: null, match_depth: false,
+      aggregation: 'auto', seed: 0,
+    })
+  })
+  it('is blocked by a plan that leaves nothing, with the backend\'s reason', () => {
+    expect(metacellBlocker(ann, defaults, groups)).toBeNull()
+    expect(metacellBlocker(ann, defaults, { ...groups, error: 'No group has 9,000 cells (the largest has 4,210), so nothing would be left.' }))
+      .toMatch(/largest has 4,210/)
+    expect(metacellBlocker({ ...ann, minCells: 0 }, defaults, groups)).toMatch(/at least 1/)
+    expect(metacellBlocker({ ...ann, equalCells: true, cellsPerGroup: 0 }, defaults, groups)).toMatch(/at least 1/)
+  })
+  it('describes the groups before the run', () => {
+    expect(metacellGroupLines(groups)).toEqual([
+      '12 groups of 3 to 4,210 cells (median 180). Smallest: T | s3 (3), B | s1 (8), NK | s2 (25).',
+      'This run: 10 groups × 25 cells = 250 of 67,587 cells.',
+      'Left out: T | s3 (3), B | s1 (8).',
+    ])
+    const plain = { ...groups, n_kept: 12, n_left_out: 0, left_out: [], cells_per_group: null, n_cells_used: 67587 }
+    expect(metacellGroupLines(plain)).toEqual([
+      '12 groups of 3 to 4,210 cells (median 180). Smallest: T | s3 (3), B | s1 (8), NK | s2 (25).',
+      'This run: 12 groups, every cell used.',
+    ])
+    const many = { ...groups, n_left_out: 30 }
+    expect(metacellGroupLines(many)[2]).toBe('Left out: T | s3 (3), B | s1 (8) and 28 more.')
+    const depth = { ...groups, depth: { target: 41200, median: 180000, max: 2100000 } }
+    expect(metacellGroupLines(depth)[3]).toBe(
+      'Depth: every profile thinned to 41,200 counts (median 180,000, largest 2,100,000 before).')
+    expect(metacellGroupLines({ ...groups, n_kept: null, error: 'nope' })).toHaveLength(1)
+  })
+  it('reports what a balanced run did', () => {
+    const summary: MetacellSummary = {
+      mode: 'annotation', key_added: 'metacell', n_metacells: 10, n_cells: 250, n_cells_available: 67587,
+      gamma: null, gamma_source: null, group_by: ['celltype', 'sample'], within: null,
+      aggregation: 'sum', source_matrix: 'counts',
+      sizes: { n_metacells: 10, n_singletons: 0, min: 25, median: 25, mean: 25, max: 25 }, purity: {},
+      median_counts: 41200, depth_target: 41200,
+      balance: { min_cells: 10, cells_per_group: 25, n_groups: 12, n_kept: 10, n_left_out: 2,
+                 left_out: [{ name: 'T | s3', n_cells: 3 }, { name: 'B | s1', n_cells: 8 }] },
+    }
+    const text = metacellSummaryLines(summary).join('\n')
+    expect(text).toContain('cells           250 of 67,587 → 10 metacells')
+    expect(text).toContain('balance         25 cells drawn at random per group; 2 of 12 groups left out: T | s3 (3), B | s1 (8)')
+    expect(text).toContain('depth           every profile thinned to 41,200 counts')
+    const noDraw = metacellSummaryLines({ ...summary, depth_target: null,
+      balance: { ...summary.balance!, cells_per_group: null } }).join('\n')
+    expect(noDraw).toContain('balance         2 of 12 groups under 10 cells left out: T | s3 (3), B | s1 (8)')
+    expect(noDraw).not.toContain('thinned')
   })
 })

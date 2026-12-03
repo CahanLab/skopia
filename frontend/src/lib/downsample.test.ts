@@ -6,6 +6,11 @@ import {
   poolIndices,
   availablePools,
   parseSeed,
+  columnLabels,
+  groupPool,
+  resolveGroupTarget,
+  sampleBalanced,
+  balanceSummary,
 } from './downsample'
 
 describe('resolveTarget', () => {
@@ -136,5 +141,102 @@ describe('parseSeed', () => {
     expect(parseSeed('123')).toBe(123)
     expect(parseSeed('1.5')).toBeNull()
     expect(parseSeed('abc')).toBeNull()
+  })
+})
+
+describe('columnLabels', () => {
+  it('turns category codes into labels and a missing code into no label', () => {
+    expect(columnLabels({ name: 'c', dtype: 'category', values: [1, 0, -1, 1], categories: ['a', 'b'] }))
+      .toEqual(['b', 'a', null, 'b'])
+  })
+  it('takes a string column as it is', () => {
+    expect(columnLabels({ name: 'c', dtype: 'string', values: ['x', 'y', null] })).toEqual(['x', 'y', null])
+  })
+})
+
+describe('groupPool', () => {
+  const labels = ['a', 'b', 'a', null, 'b', 'a', 'c']
+  it('splits the pool by label, in the given label order, leaving unlabelled cells out', () => {
+    expect(groupPool([0, 1, 2, 3, 4, 5, 6], labels, ['c', 'a', 'b'])).toEqual([
+      { label: 'c', cells: [6] }, { label: 'a', cells: [0, 2, 5] }, { label: 'b', cells: [1, 4] },
+    ])
+  })
+  it('counts only cells in the pool and drops labels the pool does not hold', () => {
+    expect(groupPool([1, 2, 4], labels, ['c', 'a', 'b'])).toEqual([
+      { label: 'a', cells: [2] }, { label: 'b', cells: [1, 4] },
+    ])
+  })
+  it('sorts labels when no order is given', () => {
+    expect(groupPool([6, 1, 0], labels).map((g) => g.label)).toEqual(['a', 'b', 'c'])
+  })
+})
+
+describe('resolveGroupTarget', () => {
+  const sizes = [300, 250, 40, 10]
+  it('defaults to the smallest group, so every group stays and all are equal', () => {
+    expect(resolveGroupTarget('', sizes, 'drop', 600)).toEqual({ n: 10, kept: 4, whole: 0, dropped: 0, total: 40 })
+  })
+  it('leaves out groups that cannot supply the number asked for', () => {
+    expect(resolveGroupTarget('100', sizes, 'drop', 600)).toEqual({ n: 100, kept: 2, whole: 0, dropped: 2, total: 200 })
+  })
+  it('or keeps them whole when asked to', () => {
+    expect(resolveGroupTarget(100, sizes, 'keep', 600)).toEqual({ n: 100, kept: 4, whole: 2, dropped: 0, total: 250 })
+  })
+  it('refuses a number no group reaches', () => {
+    expect(resolveGroupTarget('301', sizes, 'drop', 600)).toMatchObject({ n: null, reason: 'No group has 301 cells (the largest has 300)' })
+  })
+  it('refuses what would not thin the pool', () => {
+    expect(resolveGroupTarget('300', sizes, 'keep', 600).n).toBeNull()
+    expect(resolveGroupTarget('', [20, 20], 'drop', 40)).toMatchObject({ n: null, reason: 'Every group already has 20 cells' })
+    // unlabelled cells in the pool are left out, which is a thinning of its own
+    expect(resolveGroupTarget('', [20, 20], 'drop', 50).n).toBe(20)
+  })
+  it('refuses nonsense and an empty grouping with a reason', () => {
+    expect(resolveGroupTarget('abc', sizes, 'drop', 600)).toMatchObject({ n: null, reason: 'Enter a positive number' })
+    expect(resolveGroupTarget('0', sizes, 'drop', 600).n).toBeNull()
+    expect(resolveGroupTarget('', [], 'drop', 0)).toMatchObject({ n: null, reason: 'No labelled cells to sample from' })
+  })
+  it('truncates a fractional count', () => {
+    expect(resolveGroupTarget('12.9', sizes, 'keep', 600).n).toBe(12)
+  })
+})
+
+describe('sampleBalanced', () => {
+  const groups = [
+    { label: 'a', cells: Array.from({ length: 300 }, (_, i) => i) },
+    { label: 'b', cells: Array.from({ length: 40 }, (_, i) => 300 + i) },
+    { label: 'c', cells: Array.from({ length: 10 }, (_, i) => 340 + i) },
+  ]
+  const count = (picked: number[]) => [
+    picked.filter((i) => i < 300).length,
+    picked.filter((i) => i >= 300 && i < 340).length,
+    picked.filter((i) => i >= 340).length,
+  ]
+  it('takes the same number from every group that has it and drops the rest', () => {
+    const picked = sampleBalanced(groups, 40, 'drop', seededRng(1))
+    expect(count(picked)).toEqual([40, 40, 0])
+    expect(new Set(picked).size).toBe(80)
+    expect([...picked].sort((x, y) => x - y)).toEqual(picked)
+  })
+  it('keeps smaller groups whole when asked to', () => {
+    expect(count(sampleBalanced(groups, 40, 'keep', seededRng(1)))).toEqual([40, 40, 10])
+  })
+  it('is reproducible for a seed and different across seeds', () => {
+    const a = sampleBalanced(groups, 10, 'drop', seededRng(7))
+    expect(sampleBalanced(groups, 10, 'drop', seededRng(7))).toEqual(a)
+    expect(sampleBalanced(groups, 10, 'drop', seededRng(8))).not.toEqual(a)
+    expect(count(a)).toEqual([10, 10, 10])
+  })
+})
+
+describe('balanceSummary', () => {
+  it('says what the selection will hold', () => {
+    expect(balanceSummary({ n: 100, kept: 2, whole: 0, dropped: 2, total: 200 }))
+      .toBe('→ 2 groups × 100 = 200 cells; 2 groups under 100 left out')
+    expect(balanceSummary({ n: 10, kept: 4, whole: 0, dropped: 0, total: 40 })).toBe('→ 4 groups × 10 = 40 cells')
+    expect(balanceSummary({ n: 100, kept: 4, whole: 2, dropped: 0, total: 250 }))
+      .toBe('→ 250 cells: 2 groups of 100, 2 smaller kept whole')
+    expect(balanceSummary({ n: 100, kept: 1, whole: 0, dropped: 1, total: 100 }))
+      .toBe('→ 1 group × 100 = 100 cells; 1 group under 100 left out')
   })
 })

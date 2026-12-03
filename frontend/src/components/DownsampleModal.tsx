@@ -5,13 +5,18 @@
  *  lasso a dominant cluster, thin it, Invert, then Delete or Mask — so the pool
  *  defaults to the current selection, and falls back to the active cells and
  *  then the whole dataset when there is none.
+ *
+ *  With a label column picked the sample is balanced: the same number of
+ *  cells from every label, by default as many as the smallest label has.
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useStore } from '../store'
+import { useStore, type ObsColumnData } from '../store'
+import { appendDataset } from '../hooks/useData'
 import {
-  availablePools, drawSeed, parseSeed, poolIndices, resolveTarget,
-  sampleWithoutReplacement, seededRng, type Pool, type TargetMode,
+  availablePools, balanceSummary, columnLabels, drawSeed, groupPool, parseSeed, poolIndices,
+  resolveGroupTarget, resolveTarget, sampleBalanced, sampleWithoutReplacement, seededRng,
+  type Pool, type SmallGroups, type TargetMode,
 } from '../lib/downsample'
 
 const dark = {
@@ -69,6 +74,10 @@ export default function DownsampleModal() {
   const activeCellMask = useStore((s) => s.activeCellMask)
   const nCells = useStore((s) => s.schema?.n_cells ?? 0)
   const setSelectedCellIndices = useStore((s) => s.setSelectedCellIndices)
+  const schema = useStore((s) => s.schema)
+  const labelColumns = useMemo(
+    () => (schema?.obs_columns ?? []).filter((c) => ['category', 'string'].includes(schema?.obs_dtypes?.[c] ?? '')),
+    [schema])
 
   const pools = useMemo(() => availablePools(selected.length, !!activeCellMask), [selected.length, activeCellMask])
   const [pool, setPool] = useState<Pool>('all')
@@ -76,12 +85,40 @@ export default function DownsampleModal() {
   const [target, setTarget] = useState('')
   const [seed, setSeed] = useState('')
   const [lastSeed, setLastSeed] = useState<number | null>(null)
+  // Balanced sampling: the column, its per-cell labels once read, and what
+  // to do with a label that has fewer cells than asked for.
+  const [balanceBy, setBalanceBy] = useState('')
+  const [column, setColumn] = useState<{ name: string; labels: (string | null)[]; order?: string[] } | null>(null)
+  const [columnError, setColumnError] = useState<string | null>(null)
+  const [small, setSmall] = useState<SmallGroups>('drop')
 
   // Re-pick the default pool each time the modal opens: the selection that
   // existed last time is not the one that exists now.
   useEffect(() => {
-    if (isOpen) { setPool(pools[0]); setLastSeed(null) }
+    if (isOpen) {
+      setPool(pools[0]); setLastSeed(null)
+      // The modal never unmounts: labels read for another dataset, or before
+      // a rename, must not be the ones this open samples by.
+      setBalanceBy(''); setColumn(null); setColumnError(null); setSmall('drop')
+    }
   }, [isOpen])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!isOpen || !balanceBy) { setColumn(null); setColumnError(null); return }
+    let stale = false
+    setColumn(null); setColumnError(null)
+    fetch(appendDataset(`/api/obs/${encodeURIComponent(balanceBy)}`))
+      .then(async (res) => {
+        const data = await res.json()
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`)
+        return data as ObsColumnData
+      })
+      .then((data) => {
+        if (!stale) setColumn({ name: balanceBy, labels: columnLabels(data), order: data.categories })
+      })
+      .catch((e) => { if (!stale) setColumnError((e as Error).message) })
+    return () => { stale = true }
+  }, [isOpen, balanceBy])
 
   // If the selection is cleared while open, the pool must not keep naming it.
   useEffect(() => {
@@ -94,7 +131,19 @@ export default function DownsampleModal() {
     return nCells
   }, [pool, selected.length, activeCellMask, nCells])
 
-  const resolved = resolveTarget(mode, target, poolSize)
+  const balanced = balanceBy !== ''
+  const groups = useMemo(
+    () => (isOpen && column && column.name === balanceBy
+      ? groupPool(poolIndices(pool, selected, activeCellMask, nCells), column.labels, column.order)
+      : null),
+    [isOpen, column, balanceBy, pool, selected, activeCellMask, nCells])
+  const groupTarget = useMemo(
+    () => (groups ? resolveGroupTarget(target, groups.map((g) => g.cells.length), small, poolSize) : null),
+    [groups, target, small, poolSize])
+
+  const resolved = balanced
+    ? { n: groupTarget?.total ?? null, reason: groupTarget?.reason ?? (columnError ?? 'Reading the column…') }
+    : resolveTarget(mode, target, poolSize)
   const seedInvalid = seed.trim() !== '' && parseSeed(seed) === null
 
   const close = useCallback(() => setOpen(false), [setOpen])
@@ -109,15 +158,25 @@ export default function DownsampleModal() {
   const run = useCallback(() => {
     if (resolved.n === null || seedInvalid) return
     const used = parseSeed(seed) ?? drawSeed()
-    const indices = poolIndices(pool, selected, activeCellMask, nCells)
-    setSelectedCellIndices(sampleWithoutReplacement(indices, resolved.n, seededRng(used)))
+    if (balanced) {
+      if (!groups || !groupTarget || groupTarget.n === null) return
+      setSelectedCellIndices(sampleBalanced(groups, groupTarget.n, small, seededRng(used)))
+    } else {
+      const indices = poolIndices(pool, selected, activeCellMask, nCells)
+      setSelectedCellIndices(sampleWithoutReplacement(indices, resolved.n, seededRng(used)))
+    }
     setLastSeed(used)
     close()
-  }, [resolved.n, seedInvalid, seed, pool, selected, activeCellMask, nCells, setSelectedCellIndices, close])
+  }, [resolved.n, seedInvalid, seed, pool, selected, activeCellMask, nCells, setSelectedCellIndices, close,
+      balanced, groups, groupTarget, small])
 
   if (!isOpen) return null
 
   const canRun = resolved.n !== null && !seedInvalid
+  const sizes = groups ? groups.map((g) => g.cells.length) : []
+  const smallest = groups && groups.length ? groups.reduce((a, g) => (g.cells.length < a.cells.length ? g : a)) : null
+  const largest = groups && groups.length ? groups.reduce((a, g) => (g.cells.length > a.cells.length ? g : a)) : null
+  const unlabelled = groups ? poolSize - sizes.reduce((a, b) => a + b, 0) : 0
 
   return (
     <div style={dark.overlay} onClick={close}>
@@ -146,22 +205,70 @@ export default function DownsampleModal() {
               : 'Nothing is selected, so this samples the whole dataset. Lasso a cluster first to thin only that cluster.'}
           </div>
 
-          <div style={dark.label}>Keep</div>
+          {labelColumns.length > 0 && (
+            <>
+              <div style={dark.label}>Balance by (optional)</div>
+              <div style={dark.row}>
+                <select style={{ ...dark.select, flex: 1 }} value={balanceBy} data-testid="downsample-balance-by"
+                        onChange={(e) => { setBalanceBy(e.target.value); setTarget('') }}>
+                  <option value="">No column: one sample from the pool</option>
+                  {labelColumns.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </div>
+              <div style={dark.hint} data-testid="downsample-groups">
+                {!balanced
+                  ? 'Pick a label column to take the same number of cells from each of its labels.'
+                  : columnError ? columnError
+                  : !groups ? 'Reading the column…'
+                  : groups.length === 0 ? 'No cell in the pool has a label in this column.'
+                  : `${num(groups.length)} label${groups.length === 1 ? '' : 's'} in the pool, `
+                    + (smallest!.cells.length === largest!.cells.length
+                      ? `${num(smallest!.cells.length)} cells${groups.length === 1 ? '' : ' each'}.`
+                      : `${num(smallest!.cells.length)} (${smallest!.label}) to ${num(largest!.cells.length)} (${largest!.label}) cells.`)
+                    + (unlabelled > 0 ? ` ${num(unlabelled)} cells have no label and are left out.` : '')}
+              </div>
+            </>
+          )}
+
+          <div style={dark.label}>{balanced ? 'Keep per label' : 'Keep'}</div>
           <div style={dark.row}>
-            <input style={dark.input} value={target} autoFocus
+            <input style={dark.input} value={target} autoFocus data-testid="downsample-target"
                    onChange={(e) => setTarget(e.target.value)}
                    onKeyDown={(e) => { if (e.key === 'Enter' && canRun) run() }}
-                   placeholder={mode === 'count' ? 'e.g. 500' : 'e.g. 25'} />
-            <select style={dark.select} value={mode} onChange={(e) => setMode(e.target.value as TargetMode)}>
-              <option value="count">cells</option>
-              <option value="percent">% of pool</option>
-            </select>
-            <span style={{ fontSize: 11, color: resolved.n === null ? '#888' : '#bfeae6' }}>
-              {resolved.n === null
-                ? (target === '' ? '' : resolved.reason)
-                : `→ ${num(resolved.n)} of ${num(poolSize)} cells`}
+                   placeholder={balanced
+                     ? (smallest ? `${smallest.cells.length}` : '')
+                     : mode === 'count' ? 'e.g. 500' : 'e.g. 25'} />
+            {balanced ? (
+              <span style={{ fontSize: 12, color: '#ccc' }}>cells</span>
+            ) : (
+              <select style={dark.select} value={mode} onChange={(e) => setMode(e.target.value as TargetMode)}>
+                <option value="count">cells</option>
+                <option value="percent">% of pool</option>
+              </select>
+            )}
+            <span style={{ fontSize: 11, color: resolved.n === null ? '#888' : '#bfeae6' }} data-testid="downsample-result">
+              {balanced
+                ? (groupTarget ? balanceSummary(groupTarget) : '')
+                : resolved.n === null
+                  ? (target === '' ? '' : resolved.reason)
+                  : `→ ${num(resolved.n)} of ${num(poolSize)} cells`}
             </span>
           </div>
+          {balanced && (
+            <>
+              <div style={dark.hint}>
+                Blank takes the smallest label's count, which keeps every label and makes them equal.
+              </div>
+              <div style={dark.row}>
+                <span>Labels with fewer cells</span>
+                <select style={dark.select} value={small} data-testid="downsample-small"
+                        onChange={(e) => setSmall(e.target.value as SmallGroups)}>
+                  <option value="drop">are left out (equal groups)</option>
+                  <option value="keep">are kept whole</option>
+                </select>
+              </div>
+            </>
+          )}
 
           <div style={{ ...dark.label, marginTop: 6 }}>Seed</div>
           <div style={dark.row}>

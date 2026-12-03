@@ -732,7 +732,12 @@ REGISTRY: dict[str, ActionSpec] = {
         label='Metacells', fidelity=SKOPIA, imports=SKOPIA_API,
         code=_code_metacells, replays_selection=True,
         summary=lambda p, r: (
-            (f"Metacells by annotation ({', '.join(p.get('group_by') or [])})" if p.get('mode') == 'annotation'
+            (f"Metacells by annotation ({', '.join(p.get('group_by') or [])}"
+             + (f"; groups of fewer than {_n(p['min_cells'])} cells left out" if p.get('min_cells') else '')
+             + (f"; {_n(p['cells_per_group'])} cells drawn at random from each group (seed {p.get('seed')}), "
+                "groups with fewer left out" if p.get('cells_per_group') else '')
+             + ("; summed counts thinned to the shallowest group's total" if p.get('match_depth') else '')
+             + ')' if p.get('mode') == 'annotation'
              else f"Metacells by similarity (gamma {_n(p.get('gamma'))}"
              + (f", within {', '.join(p['within'])}" if p.get('within') else '')
              + (f", over `{p['graph_key']}`" if p.get('graph_key') else '') + ')')

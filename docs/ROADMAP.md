@@ -149,3 +149,19 @@ Open items, none blocking:
   hook instance.
 - React warns that `CellPanel` / `CategoryColumn` mixes the `border`
   shorthand with a longhand border property on rerender.
+
+## Found while building balanced groups for Metacells and Downsample (2026-12-03)
+
+Open items, none blocking:
+
+- Metacells by annotation: depth is matched to the shallowest profile only;
+  there is no field for a chosen total, and by similarity has no depth
+  matching. A balanced profile is one random draw; nothing repeats the draw
+  and reports the spread. The left-out groups are listed in column order,
+  not by size. The floor defaults to 1, so *Same number of cells in every
+  group* on a dataset with a one-cell combination proposes one cell per group
+  until the floor is raised (the preview shows it).
+- Downsample: balancing takes one column, not a combination of columns, and
+  reads it through `GET /api/obs/{column}`, so a column whose name contains
+  `/` cannot be used. The earlier roadmap line "No preview of the size
+  distribution before the run" is closed for grouping by annotation only.

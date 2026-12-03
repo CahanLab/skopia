@@ -392,6 +392,12 @@ Skopia runs.
   <https://doi.org/10.1038/s41467-025-62359-9><br>
   The ground truth and metrics Skopia's CNV defaults were tuned on
   ([Copy-number inference](guide/analyze/cnv.md)).
+- <a id="squair2021"></a>Squair JW, Gautier M, Kathe C, et al. 2021. Confronting
+  false discoveries in single-cell differential expression. *Nat Commun*
+  12:5692. <https://doi.org/10.1038/s41467-021-25960-2><br>
+  Cited for: tests that ignore variation between biological replicates give
+  false discoveries, so several metacells from one sample are not replicates
+  ([Metacells](guide/analyze/metacells.md)).
 - <a id="tasic2016"></a>Tasic B, Menon V, Nguyen TN, et al. 2016. Adult mouse
   cortical cell taxonomy revealed by single cell transcriptomics. *Nat
   Neurosci* 19:335-346. <https://doi.org/10.1038/nn.4216><br>

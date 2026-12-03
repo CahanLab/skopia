@@ -4,7 +4,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
@@ -552,6 +552,29 @@ def metacell_defaults(request: MetacellDefaultsRequest, dataset: str | None = Qu
         raise HTTPException(status_code=400, detail=str(e))
 
 
+class MetacellGroupsRequest(BaseModel):
+    """What grouping by annotation would make, before making it."""
+    group_by: list[str]
+    min_cells: int = 1
+    cells_per_group: int | Literal['min'] | None = None
+    match_depth: bool = False
+    aggregation: str = 'auto'
+    layer: str | None = None
+    active_cell_indices: list[int] | None = None
+    seed: int = 0
+
+
+@router.post("/metacells/groups")
+def metacell_groups(request: MetacellGroupsRequest, dataset: str | None = Query(None)):
+    """Cells per label combination, which combinations the balance settings
+    leave out, and the depth a matched run would thin to."""
+    adaptor = get_adaptor(dataset)
+    try:
+        return adaptor.metacell_groups(**request.model_dump())
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 class MetacellsRequest(BaseModel):
     """Group cells into metacells and load their aggregated profiles as a new dataset."""
     mode: str = 'similarity'          # 'similarity' | 'annotation'
@@ -565,6 +588,9 @@ class MetacellsRequest(BaseModel):
     key_added: str = 'metacell'
     active_cell_indices: list[int] | None = None
     seed: int = 0
+    min_cells: int = 1                # annotation: combinations with fewer cells make no metacell
+    cells_per_group: int | Literal['min'] | None = None   # annotation: equal cells per metacell
+    match_depth: bool = False         # annotation + sum: thin every profile to the shallowest total
     slot: str | None = None
 
 
