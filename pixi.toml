@@ -9,7 +9,7 @@
 
 [workspace]
 name = "skopia"
-version = "0.7.0"
+version = "0.8.0"
 description = "Modern web app for scRNA-seq and spatial transcriptomics exploration"
 channels = ["conda-forge"]
 # Solved for all listed platforms at `pixi install` time. If the solve fails
