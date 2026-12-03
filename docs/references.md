@@ -318,7 +318,7 @@ method's idea but changes part of it; the entry says which part.
   Adapted: the idea of keeping only the points whose cluster survives
   resampling and leaving the rest unassigned, carried out with an ensemble of
   Leiden partitions on the kNN graph. Used for:
-  [Core clusters](guide/analyze/core-clusters.md).
+  [Tight clusters](guide/analyze/tight-clusters.md).
 - <a id="tirosh2016"></a>Tirosh I, Izar B, Prakadan SM, et al. 2016.
   Dissecting the multicellular ecosystem of metastatic melanoma by single-cell
   RNA-seq. *Science* 352:189-196. <https://doi.org/10.1126/science.aad0501><br>
@@ -396,12 +396,12 @@ Skopia runs.
   cortical cell taxonomy revealed by single cell transcriptomics. *Nat
   Neurosci* 19:335-346. <https://doi.org/10.1038/nn.4216><br>
   Cited for: core and intermediate cells, the precedent for
-  [Core clusters](guide/analyze/core-clusters.md).
+  [Tight clusters](guide/analyze/tight-clusters.md).
 - <a id="tasic2018"></a>Tasic B, Yao Z, Graybuck LT, et al. 2018. Shared and
   distinct transcriptomic cell types across neocortical areas. *Nature*
   563:72-78. <https://doi.org/10.1038/s41586-018-0654-5><br>
   Cited with [Tasic et al. 2016](#tasic2016) in
-  [Core clusters](guide/analyze/core-clusters.md).
+  [Tight clusters](guide/analyze/tight-clusters.md).
 - <a id="vandenbrink2017"></a>van den Brink SC, Sage F, Vértesy Á, et al.
   2017. Single-cell sequencing reveals dissociation-induced gene expression in
   tissue subpopulations. *Nat Methods* 14:935-936.

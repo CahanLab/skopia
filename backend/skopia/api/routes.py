@@ -3783,27 +3783,27 @@ def run_leiden(request: LeidenRequest, dataset: str | None = Query(None)):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-class CoreClustersRequest(BaseModel):
+class TightClustersRequest(BaseModel):
     resolution_min: float = 0.5
     resolution_max: float = 1.0
     n_partitions: int = 10
     threshold: float = 0.9
     min_size: int = 30
     seed: int = 0
-    key_added: str = 'core'
+    key_added: str = 'tight'
     graph_key: str | None = None
     active_cell_indices: list[int] | None = None
-    #: A named cell subset: labels go to core_<name>, 'unassigned' outside.
+    #: A named cell subset: labels go to tight_<name>, 'unassigned' outside.
     cell_subset: str | None = None
 
 
-@router.post("/scanpy/core_clusters", status_code=202)
-def run_core_clusters(request: CoreClustersRequest, dataset: str | None = Query(None)):
-    """Core clusters: label only the cells an ensemble of Leiden partitions
+@router.post("/scanpy/tight_clusters", status_code=202)
+def run_tight_clusters(request: TightClustersRequest, dataset: str | None = Query(None)):
+    """Tight clusters: label only the cells an ensemble of Leiden partitions
     agrees on (background task; one progress step per partition)."""
     adaptor = get_adaptor(dataset)
     try:
-        compute_fn, apply_fn = adaptor.prepare_core_clusters(**request.model_dump())
+        compute_fn, apply_fn = adaptor.prepare_tight_clusters(**request.model_dump())
         task_id = task_manager.submit(compute_fn, apply_fn)
         return {"task_id": task_id, "status": "running"}
     except HTTPException:
@@ -3816,10 +3816,10 @@ def run_core_clusters(request: CoreClustersRequest, dataset: str | None = Query(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.get("/scanpy/core_clusters/results")
-def core_cluster_results(dataset: str | None = Query(None)):
-    """Stored core-cluster runs (parameters, per-core table, threshold curve)."""
-    return {"results": get_adaptor(dataset).core_cluster_results()}
+@router.get("/scanpy/tight_clusters/results")
+def tight_cluster_results(dataset: str | None = Query(None)):
+    """Stored tight-cluster runs (parameters, per-cluster table, threshold curve)."""
+    return {"results": get_adaptor(dataset).tight_cluster_results()}
 
 
 class DiffmapRequest(BaseModel):

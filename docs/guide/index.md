@@ -16,7 +16,7 @@ Every page starts with a **Where to find it** box giving the menu path, and most
 :   Selecting cells and the cell mask, labeling and annotating, and named subsets that scope the clustering chain to part of the data.
 
 [Analyze](analyze/preprocess.md)
-:   Preprocessing, PCA through Leiden, core clusters, metacells, diffusion maps and pseudotime, differential expression and markers, cell typing with PySingleCellNet, differentiation potency with stemFinder, copy-number inference, trajectories along drawn lines, and datasets with more than one genome.
+:   Preprocessing, PCA through Leiden, tight clusters, metacells, diffusion maps and pseudotime, differential expression and markers, cell typing with PySingleCellNet, differentiation potency with stemFinder, copy-number inference, trajectories along drawn lines, and datasets with more than one genome.
 
 [Genes](genes/gene-panel.md)
 :   The Genes panel and gene mask, gene sets and how they are scored, the gene-set library, analyzing a set, enrichment tests, and gene programs.

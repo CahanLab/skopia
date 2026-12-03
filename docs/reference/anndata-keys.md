@@ -60,12 +60,12 @@ These are scanpy's own keys, written by scanpy's functions.
 
 **Scoped to a named subset `<name>`**, the same steps write only suffixed keys and never the dataset's own: `var['highly_variable__<name>']`, `obsm['X_pca_<name>']` with `varm['PCs_<name>']` and `uns['pca_<name>']`, `obsp['<name>_connectivities']` / `obsp['<name>_distances']` with `uns['<name>']`, `obsm['X_umap_<name>']`, and `obs['leiden_<name>']`. For this reason the names `spatial`, `neighbors`, `pca`, `umap`, `leiden` and `hvg` are refused as subset names.
 
-## Core clusters and metacells
+## Tight clusters and metacells
 
 | Where | What | Guide |
 |---|---|---|
-| `obs['core']`, `obs['core_stability']` | Core cluster labels (`C1`, `C2`, …, `unassigned`) and the stability score they were called from; `core_<subset>` on a named subset. | [Core clusters](../guide/analyze/core-clusters.md) |
-| `uns['skopia_core_clusters'][<column>]` | The run as a JSON string: parameters, per-core and per-threshold tables. | [Core clusters](../guide/analyze/core-clusters.md) |
+| `obs['tight']`, `obs['tight_stability']` | Tight cluster labels (`C1`, `C2`, …, `unassigned`) and the stability score they were called from; `tight_<subset>` on a named subset. | [Tight clusters](../guide/analyze/tight-clusters.md) |
+| `uns['skopia_tight_clusters'][<column>]` | The run as a JSON string: parameters, per-cluster and per-threshold tables. | [Tight clusters](../guide/analyze/tight-clusters.md) |
 | `obs['metacell']` | In the source dataset: each cell's metacell id. | [Metacells](../guide/analyze/metacells.md) |
 | `obs['metacell_id']`, `obs['n_cells']`, `obs['<column>_purity']`, `uns['skopia_metacells']` | In a metacell dataset: the id, the number of member cells, the purity of chosen label columns, and the run that made it. | [Metacells](../guide/analyze/metacells.md) |
 

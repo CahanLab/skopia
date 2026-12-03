@@ -123,7 +123,7 @@ Reported by doc writers from reading the code (check before fixing):
 - No LICENSE file in the repo; `backend/pyproject.toml` and `CITATION.cff`
   say MIT.
 
-## Found while building Metacells, Core clusters and nested plot groups (2026-12-02)
+## Found while building Metacells, Tight clusters and nested plot groups (2026-12-02)
 
 Open items, none blocking:
 
@@ -134,12 +134,12 @@ Open items, none blocking:
   preview of the size distribution before the run. SuperCell's approximate
   mode (sample, then map the rest) is not implemented; large graphs are cut
   into Leiden blocks instead, which was timed but not compared for quality.
-- Core clusters: the resolution range is set by hand; seed-to-seed agreement
+- Tight clusters: the resolution range is set by hand; seed-to-seed agreement
   did not single out a top resolution on the limb data. There is no step that
-  assigns the unassigned cells to their nearest core afterwards. Evidence is
+  assigns the unassigned cells to their nearest tight cluster afterwards. Evidence is
   two simulations and one real dataset
-  (`docs/measurements/2026-12-02-core-clusters.md`). The palette fix that
-  keeps a core from being drawn in the gray of `unassigned` is pinned by a
+  (`docs/measurements/2026-12-02-tight-clusters.md`). The palette fix that
+  keeps a tight cluster from being drawn in the gray of `unassigned` is pinned by a
   test but was not looked at again in the browser.
 - Nested plot groups: with one dominant group (84% `unassigned`), the other
   groups' blocks are slivers in the per-cell heatmap; *one value per cell

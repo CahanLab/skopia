@@ -90,7 +90,7 @@ Graphs, PCA loadings and other results of the source are not carried over: they 
 ## Related
 
 - [PCA, neighbors, UMAP, Leiden](cell-analysis.md)
-- [Core clusters](core-clusters.md)
+- [Tight clusters](tight-clusters.md)
 - [Datasets, split view and compare](../data/datasets.md)
 - [Merge spots](../spatial/merge-spots.md): the spatial counterpart
 - [Preprocess](preprocess.md)

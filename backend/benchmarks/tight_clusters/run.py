@@ -1,8 +1,8 @@
-"""Core clusters: what the shipped method does on data with known end states,
+"""Tight clusters: what the shipped method does on data with known end states,
 and what it buys on a real dataset.
 
-    python benchmarks/core_clusters/run.py                 # the two simulations
-    python benchmarks/core_clusters/run.py --h5ad x.h5ad   # plus a dataset of yours
+    python benchmarks/tight_clusters/run.py                 # the two simulations
+    python benchmarks/tight_clusters/run.py --h5ad x.h5ad   # plus a dataset of yours
 
 The simulation is a star tree: a root state and four end states in a
 12-dimensional latent space, each cell at a position t in [0, 1] along one
@@ -12,13 +12,13 @@ root; ``uniform`` spreads them evenly, so nothing but the geometry marks the
 ends. Counts are Poisson around a log-linear readout of the latent position.
 
 For an .h5ad (log-normalized X, a ``connectivities`` graph) it reports the
-cores, how well they repeat on 80% subsamples, and the marker contrast
+tight clusters, how well they repeat on 80% subsamples, and the marker contrast
 (mean log2 fold change of each group's top 25 genes by t statistic, groups
 compared among the labelled cells) against Leiden with the same number of
-clusters, and against that Leiden with cells dropped at random to the cores'
+clusters, and against that Leiden with cells dropped at random to the tight clusters'
 coverage.
 
-Results: docs/measurements/2026-12-02-core-clusters.md.
+Results: docs/measurements/2026-12-02-tight-clusters.md.
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ import scipy.sparse as sp
 from sklearn.metrics import adjusted_rand_score, roc_auc_score
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from skopia.core_clusters import core_clusters  # noqa: E402
+from skopia.tight_clusters import tight_clusters  # noqa: E402
 
 warnings.filterwarnings('ignore')
 THRESHOLDS = (0.8, 0.9)
@@ -77,18 +77,18 @@ def on_simulation(name: str, a: ad.AnnData) -> None:
           f"{int((truth == 'root').sum())} root")
     print(f"  kNN density, end vs transitional AUC: {roc_auc_score(is_end[keep], -mean_d[keep]):.2f}")
     for thr in THRESHOLDS:
-        r = core_clusters(a.obsp['connectivities'], threshold=thr)
+        r = tight_clusters(a.obsp['connectivities'], threshold=thr)
         lab = r['labels']
         got = lab >= 0
         both = got & is_end
         if thr == THRESHOLDS[0]:
             print(f"  stability, end vs transitional AUC: {roc_auc_score(is_end[keep], r['score'][keep]):.2f}")
-        print(f"  threshold {thr}: {r['n_cores']} cores, {got.mean():.0%} of cells kept; "
+        print(f"  threshold {thr}: {r['n_tight_clusters']} tight clusters, {got.mean():.0%} of cells kept; "
               f"end-state kept {both.sum() / is_end.sum():.0%}, transitional left out {1 - got[transit].mean():.0%}, "
               f"root kept {got[truth == 'root'].mean():.0%}; "
               f"ARI of kept end-state cells vs their branch {adjusted_rand_score(truth[both], lab[both]):.2f}")
-    two = core_clusters(a.obsp['connectivities'], resolution_max=1.5)
-    print(f"  resolutions 0.5 to 1.5, threshold 0.9: {two['n_cores']} cores, {two['n_assigned'] / two['n_cells']:.0%} kept")
+    two = tight_clusters(a.obsp['connectivities'], resolution_max=1.5)
+    print(f"  resolutions 0.5 to 1.5, threshold 0.9: {two['n_tight_clusters']} tight clusters, {two['n_assigned'] / two['n_cells']:.0%} kept")
 
 
 def contrast(a: ad.AnnData, labels: np.ndarray, top: int = 25) -> float:
@@ -118,19 +118,19 @@ def leiden_with(a: ad.AnnData, n_clusters: int) -> tuple[np.ndarray, float]:
 def on_dataset(path: str) -> None:
     a = ad.read_h5ad(path)
     g = a.obsp['connectivities']
-    r = core_clusters(g)
+    r = tight_clusters(g)
     lab = r['labels']
     print(f"{Path(path).name}: {a.n_obs} cells")
-    print(f"  defaults: {r['n_cores']} cores, {r['n_assigned'] / r['n_cells']:.0%} of cells kept; "
+    print(f"  defaults: {r['n_tight_clusters']} tight clusters, {r['n_assigned'] / r['n_cells']:.0%} of cells kept; "
           f"partitions had {min(r['clusters_per_partition'])} to {max(r['clusters_per_partition'])} clusters")
-    print('  by threshold: ' + ', '.join(f"{c['threshold']}: {c['n_cores']} ({c['fraction']:.0%})" for c in r['curve']))
-    core_lab = np.where(lab >= 0, np.char.add('C', lab.astype(str)), '')
-    leiden, res = leiden_with(a, r['n_cores'])
+    print('  by threshold: ' + ', '.join(f"{c['threshold']}: {c['n_tight_clusters']} ({c['fraction']:.0%})" for c in r['curve']))
+    tight_lab = np.where(lab >= 0, np.char.add('C', lab.astype(str)), '')
+    leiden, res = leiden_with(a, r['n_tight_clusters'])
     rng = np.random.default_rng(0)
     dropped = np.where(rng.random(a.n_obs) < (lab >= 0).mean(), leiden, '')
-    print(f"  marker contrast (mean log2FC, top 25 genes per group): cores {contrast(a, core_lab):.2f}; "
+    print(f"  marker contrast (mean log2FC, top 25 genes per group): tight clusters {contrast(a, tight_lab):.2f}; "
           f"Leiden resolution {res} ({len(set(leiden))} clusters, all cells) {contrast(a, leiden):.2f}; "
-          f"the same Leiden with cells dropped at random to the cores' coverage {contrast(a, dropped):.2f}")
+          f"the same Leiden with cells dropped at random to the tight clusters' coverage {contrast(a, dropped):.2f}")
     # Repeatability: 80% of the cells, neighbours recomputed on the stored PCA.
     aris, jac, l_aris = [], [], []
     sc.tl.leiden(a, resolution=1.0, key_added='_full', flavor='igraph', n_iterations=2, random_state=0)
@@ -138,13 +138,13 @@ def on_dataset(path: str) -> None:
         idx = np.sort(np.random.default_rng(seed).choice(a.n_obs, int(0.8 * a.n_obs), replace=False))
         s = a[idx].copy()
         sc.pp.neighbors(s, n_neighbors=15, use_rep='X_pca')
-        sub = core_clusters(s.obsp['connectivities'])['labels']
+        sub = tight_clusters(s.obsp['connectivities'])['labels']
         both = (lab[idx] >= 0) & (sub >= 0)
         aris.append(adjusted_rand_score(lab[idx][both], sub[both]))
         jac.append(both.sum() / ((lab[idx] >= 0) | (sub >= 0)).sum())
         sc.tl.leiden(s, resolution=1.0, key_added='_l', flavor='igraph', n_iterations=2, random_state=0)
         l_aris.append(adjusted_rand_score(a.obs['_full'].to_numpy()[idx], s.obs['_l'].to_numpy()))
-    print(f"  five 80% subsamples: ARI of core labels among cells kept in both runs {np.mean(aris):.2f} "
+    print(f"  five 80% subsamples: ARI of tight cluster labels among cells kept in both runs {np.mean(aris):.2f} "
           f"(min {np.min(aris):.2f}); Jaccard of the kept sets {np.mean(jac):.2f}; "
           f"all-cell Leiden at resolution 1, full vs subsample ARI {np.mean(l_aris):.2f}")
 

@@ -1,4 +1,4 @@
-"""Core clusters (pure module): cells an ensemble of Leiden partitions keeps
+"""Tight clusters (pure module): cells an ensemble of Leiden partitions keeps
 with their cluster, grouped; the cells partitions disagree about stay out."""
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import pytest
 from scipy.sparse import csr_matrix
 from sklearn.neighbors import kneighbors_graph
 
-from skopia import core_clusters as cc
+from skopia import tight_clusters as cc
 
 
 def _points(seed: int = 0, d: int = 20, n_blob: int = 250, n_between: int = 60, sep: float = 6.0):
@@ -38,15 +38,15 @@ def _graph(X: np.ndarray, k: int = 15) -> csr_matrix:
 
 def _run(**kw):
     X, truth = _points()
-    return cc.core_clusters(_graph(X), **kw), truth
+    return cc.tight_clusters(_graph(X), **kw), truth
 
 
 def test_blobs_become_cores_and_bridge_cells_stay_out():
     out, truth = _run()
     labels = out['labels']
-    assert out['n_cores'] == 3
+    assert out['n_tight_clusters'] == 3
     blob = truth >= 0
-    # each blob lands in one core, and no core holds two blobs
+    # each blob lands in one tight cluster, and no tight cluster holds two blobs
     for b in range(3):
         got = labels[(truth == b) & (labels >= 0)]
         assert len(got) > 150
@@ -67,13 +67,13 @@ def test_score_is_a_probability_and_lower_between_the_blobs():
 def test_cores_are_numbered_by_size_and_the_table_matches_the_labels():
     out, _ = _run()
     labels = out['labels']
-    sizes = [int((labels == k).sum()) for k in range(out['n_cores'])]
+    sizes = [int((labels == k).sum()) for k in range(out['n_tight_clusters'])]
     assert sizes == sorted(sizes, reverse=True)
-    assert [row['n_cells'] for row in out['cores']] == sizes
-    for row in out['cores']:
+    assert [row['n_cells'] for row in out['clusters']] == sizes
+    for row in out['clusters']:
         assert 0 < row['mean_stability'] <= 1
         assert 0 <= row['nearest_agreement'] <= 1
-        assert row['nearest'] != row['core']
+        assert row['nearest'] != row['cluster']
 
 
 def test_same_seed_same_answer():
@@ -96,30 +96,30 @@ def test_curve_reports_cores_and_fraction_per_threshold_and_matches_the_run():
     fractions = [row['fraction'] for row in curve]
     assert fractions == sorted(fractions, reverse=True)
     at = next(row for row in curve if row['threshold'] == 0.9)
-    assert at['n_cores'] == out['n_cores']
+    assert at['n_tight_clusters'] == out['n_tight_clusters']
     assert at['fraction'] == pytest.approx(float((out['labels'] >= 0).mean()))
 
 
-def test_min_size_drops_small_cores():
+def test_min_size_drops_small_tight_clusters():
     X, _ = _points()
     rng = np.random.default_rng(1)
     far = np.zeros(X.shape[1])
     far[3] = 30.0
     X = np.vstack([X, far + rng.normal(size=(15, X.shape[1]))])
     g = _graph(X)
-    keep = cc.core_clusters(g, min_size=10)
-    drop = cc.core_clusters(g, min_size=30)
-    assert keep['n_cores'] == 4
-    assert drop['n_cores'] == 3
+    keep = cc.tight_clusters(g, min_size=10)
+    drop = cc.tight_clusters(g, min_size=30)
+    assert keep['n_tight_clusters'] == 4
+    assert drop['n_tight_clusters'] == 3
     assert (drop['labels'][-15:] < 0).all()
 
 
-def test_cells_without_edges_have_no_score_and_no_core():
+def test_cells_without_edges_have_no_score_and_no_tight_cluster():
     X, _ = _points()
     g = _graph(X).tolil()
     g[5, :] = 0
     g[:, 5] = 0
-    out = cc.core_clusters(csr_matrix(g))
+    out = cc.tight_clusters(csr_matrix(g))
     assert np.isnan(out['score'][5])
     assert out['labels'][5] == -1
     assert out['n_cells'] == X.shape[0] - 1
@@ -128,14 +128,14 @@ def test_cells_without_edges_have_no_score_and_no_core():
 def test_an_asymmetric_graph_is_read_as_undirected():
     X, _ = _points()
     directed = csr_matrix(kneighbors_graph(X, 15, mode='connectivity', include_self=False), dtype=np.float32)
-    out = cc.core_clusters(directed)
-    assert out['n_cores'] == 3
+    out = cc.tight_clusters(directed)
+    assert out['n_tight_clusters'] == 3
 
 
 def test_progress_is_reported_per_partition():
     X, _ = _points()
     seen = []
-    cc.core_clusters(_graph(X), n_partitions=4, report=lambda f, m: seen.append((f, m)))
+    cc.tight_clusters(_graph(X), n_partitions=4, report=lambda f, m: seen.append((f, m)))
     assert len(seen) >= 4
     assert all(0 <= f <= 1 for f, _ in seen)
     assert [f for f, _ in seen] == sorted(f for f, _ in seen)
@@ -152,9 +152,9 @@ def test_progress_is_reported_per_partition():
 def test_bad_parameters_are_refused(kw, message):
     X, _ = _points()
     with pytest.raises(ValueError, match=message):
-        cc.core_clusters(_graph(X), **kw)
+        cc.tight_clusters(_graph(X), **kw)
 
 
 def test_a_graph_with_no_edges_is_refused():
     with pytest.raises(ValueError, match='no edges'):
-        cc.core_clusters(csr_matrix((20, 20), dtype=np.float32))
+        cc.tight_clusters(csr_matrix((20, 20), dtype=np.float32))

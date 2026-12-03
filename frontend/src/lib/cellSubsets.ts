@@ -18,7 +18,7 @@ export interface CellSubsetDerived {
   pca_subsets: string[]   // X_pca_<name>_<suffix> — PCs dropped from its own PCA
   diffmap: string[]       // X_diffmap_<name>[_<graph>]
   dpt: string[]           // dpt_pseudotime_<name>… computed on those maps
-  core?: string[]         // core-cluster label columns (core_<name>…)
+  tight?: string[]         // tight-cluster label columns (tight_<name>…)
 }
 
 /** How a subset came to be; the embedding is the one on screen when it was
@@ -54,7 +54,7 @@ export interface CellSubsetInfo {
  * (normalize, log1p, filter, QC…) acts on the cells in place and keeps sending
  * the mask as ad-hoc indices. */
 export const SUBSET_SCOPED_OPS: ReadonlySet<string> = new Set([
-  'highly_variable_genes', 'pca', 'neighbors', 'umap', 'leiden', 'diffmap', 'core_clusters',
+  'highly_variable_genes', 'pca', 'neighbors', 'umap', 'leiden', 'diffmap', 'tight_clusters',
 ])
 
 /** The backend's rule: runs of anything but [A-Za-z0-9_] become one '_',
@@ -125,8 +125,8 @@ export function scopedOutput(op: string, name: string): { writes: string; spares
       return { writes: `.obs["${subsetLeidenKey(name)}"]`, spares: '.obs["leiden"]' }
     case 'diffmap':
       return { writes: `.obsm["${subsetDiffmapKey(name)}"]`, spares: '.obsm["X_diffmap"]' }
-    case 'core_clusters':
-      return { writes: `.obs["core_${name}"]`, spares: '.obs["core"]' }
+    case 'tight_clusters':
+      return { writes: `.obs["tight_${name}"]`, spares: '.obs["tight"]' }
     default:
       return null
   }
@@ -143,6 +143,6 @@ export function derivedBadges(d: CellSubsetDerived): string[] {
   for (const col of d.leiden) out.push(col)
   for (const key of d.diffmap) out.push(key)
   for (const col of d.dpt) out.push(col)
-  for (const col of d.core ?? []) out.push(col)
+  for (const col of d.tight ?? []) out.push(col)
   return out
 }

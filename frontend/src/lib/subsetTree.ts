@@ -39,7 +39,7 @@ export function subsetChips(s: CellSubsetInfo): SubsetChip[] {
   for (const c of d.leiden) out.push({ kind: 'leiden', label: c, key: c })
   for (const k of d.diffmap) out.push({ kind: 'embedding', label: k, key: k })
   for (const c of d.dpt) out.push({ kind: 'pseudotime', label: c, key: c })
-  for (const c of d.core ?? []) out.push({ kind: 'leiden', label: c, key: c })
+  for (const c of d.tight ?? []) out.push({ kind: 'leiden', label: c, key: c })
   const where = decorationEmbedding(s)
   const nLines = s.decorations.lines.length
   const nTerr = s.decorations.territories.length
@@ -56,7 +56,7 @@ export function dropSummary(s: CellSubsetInfo): string {
   if (d.pca) parts.push(d.pca)
   parts.push(...d.pca_subsets)
   if (d.graph) parts.push(d.graph)
-  parts.push(...d.umap, ...d.leiden, ...d.diffmap, ...d.dpt, ...(d.core ?? []))
+  parts.push(...d.umap, ...d.leiden, ...d.diffmap, ...d.dpt, ...(d.tight ?? []))
   const nLines = s.decorations.lines.length
   const nTerr = s.decorations.territories.length
   if (nLines > 0) parts.push(count(nLines, 'shape', 'shapes'))
