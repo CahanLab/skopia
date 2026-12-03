@@ -95,6 +95,10 @@ const tab = (on: boolean) => ({
 
 type GraphInfo = { key: string; label: string }
 
+/** The floor a fresh dialog starts from; equals the backend's `min_cells`
+ *  default (prepare_metacells), which a test pins to the route's. */
+const DEFAULT_MIN_CELLS = 10
+
 /** Ordered multi-pick over label columns: the order clicked is the order used. */
 function ColumnPills({ columns, picked, onChange, testId }: {
   columns: string[]; picked: string[]; onChange: (next: string[]) => void; testId: string
@@ -133,7 +137,7 @@ export default function MetacellsModal() {
   const [purityColumns, setPurityColumns] = useState<string[]>([])
   const [aggregation, setAggregation] = useState<MetacellAggregation>('auto')
   const [keyAdded, setKeyAdded] = useState('metacell')
-  const [minCells, setMinCells] = useState(1)
+  const [minCells, setMinCells] = useState(DEFAULT_MIN_CELLS)
   const [equalCells, setEqualCells] = useState(false)
   const [cellsPerGroup, setCellsPerGroup] = useState<number | null>(null)
   const [matchDepth, setMatchDepth] = useState(false)
@@ -167,7 +171,7 @@ export default function MetacellsModal() {
     setError(null); setSummary(null); setProgress(null); setTaskId(null); setBusy(false)
     setDefaults(null); setGamma(null); setWithin([]); setGroupBy([]); setPurityColumns([])
     setGraphKey(''); setAggregation('auto'); setKeyAdded('metacell'); setMode('similarity')
-    setMinCells(1); setEqualCells(false); setCellsPerGroup(null); setMatchDepth(false); setSeed(0)
+    setMinCells(DEFAULT_MIN_CELLS); setEqualCells(false); setCellsPerGroup(null); setMatchDepth(false); setSeed(0)
     setGroups(null); setGroupsError(null)
     let stale = false
     const opened = useStore.getState()

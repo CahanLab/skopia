@@ -512,7 +512,12 @@ def _code_metacells(step: Step) -> list[str]:
     """prepare_metacells hands back (compute, finish); finish returns the
     summary and the metacell AnnData, which the session loaded as a new
     dataset. Steps recorded on that dataset are in its own record."""
-    args = (_splat(step.params) + _selection_arg(step)).lstrip(', ')
+    params = dict(step.params)
+    if params.get('mode') == 'annotation':
+        # Before the floor defaulted to 10 a run kept every combination and
+        # recorded no floor; replayed as recorded it would now drop some.
+        params.setdefault('min_cells', 1)
+    args = (_splat(params) + _selection_arg(step)).lstrip(', ')
     return [
         f'_compute, _finish = {ADAPTOR}.prepare_metacells({args})',
         '_metacell_summary, adata_metacells = _finish(_compute())',
@@ -733,7 +738,7 @@ REGISTRY: dict[str, ActionSpec] = {
         code=_code_metacells, replays_selection=True,
         summary=lambda p, r: (
             (f"Metacells by annotation ({', '.join(p.get('group_by') or [])}"
-             + (f"; groups of fewer than {_n(p['min_cells'])} cells left out" if p.get('min_cells') else '')
+             + (f"; groups of fewer than {_n(p['min_cells'])} cells left out" if (p.get('min_cells') or 1) > 1 else '')
              + (f"; {_n(p['cells_per_group'])} cells drawn at random from each group (seed {p.get('seed')}), "
                 "groups with fewer left out" if p.get('cells_per_group') else '')
              + ("; summed counts thinned to the shallowest group's total" if p.get('match_depth') else '')

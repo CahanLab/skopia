@@ -555,7 +555,7 @@ def metacell_defaults(request: MetacellDefaultsRequest, dataset: str | None = Qu
 class MetacellGroupsRequest(BaseModel):
     """What grouping by annotation would make, before making it."""
     group_by: list[str]
-    min_cells: int = 1
+    min_cells: int = 10
     cells_per_group: int | Literal['min'] | None = None
     match_depth: bool = False
     aggregation: str = 'auto'
@@ -588,7 +588,7 @@ class MetacellsRequest(BaseModel):
     key_added: str = 'metacell'
     active_cell_indices: list[int] | None = None
     seed: int = 0
-    min_cells: int = 1                # annotation: combinations with fewer cells make no metacell
+    min_cells: int = 10               # annotation: combinations with fewer cells make no metacell
     cells_per_group: int | Literal['min'] | None = None   # annotation: equal cells per metacell
     match_depth: bool = False         # annotation + sum: thin every profile to the shallowest total
     slot: str | None = None

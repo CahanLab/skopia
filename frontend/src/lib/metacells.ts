@@ -142,7 +142,7 @@ export function metacellRequest(form: MetacellForm): Record<string, unknown> {
   }
   if (form.mode === 'annotation') {
     body.group_by = form.groupBy
-    if (form.minCells > 1) body.min_cells = form.minCells
+    body.min_cells = form.minCells
     if (form.equalCells) body.cells_per_group = form.cellsPerGroup ?? 'min'
     if (form.matchDepth) body.match_depth = true
     if (form.equalCells || form.matchDepth) body.seed = form.seed

@@ -217,13 +217,33 @@ def test_annotation_mode_needs_no_graph():
 SIZES = {'big': 300, 'mid': 250, 'small': 40, 'tiny': 10}
 
 
-def _uneven():
+def _uneven(sizes=SIZES):
     """The same cells with a label column whose groups hold 300, 250, 40 and 10 cells."""
     a = _adaptor()
     rng = np.random.default_rng(1)
     a.adata.obs['grp'] = pd.Categorical(
-        rng.permutation(np.repeat(list(SIZES), list(SIZES.values()))), categories=list(SIZES))
+        rng.permutation(np.repeat(list(sizes), list(sizes.values()))), categories=list(sizes))
     return a
+
+
+def test_groups_under_ten_cells_are_left_out_unless_the_floor_is_lowered():
+    # Patrick's call (2026-12-03): the floor defaults to 10, so the smallest
+    # group that sets "same number of cells" is never a stray cell or two
+    sizes = {'big': 300, 'mid': 250, 'small': 41, 'tiny': 9}
+    a = _uneven(sizes)
+    summary, m = _run(a, mode='annotation', group_by=['grp'])
+    assert list(m.obs_names) == ['big', 'mid', 'small']
+    assert summary['balance']['min_cells'] == 10
+    assert summary['balance']['left_out'] == [{'name': 'tiny', 'n_cells': 9}]
+    assert a._action_history[-1]['params']['min_cells'] == 10
+    g = a.metacell_groups(group_by=['grp'])
+    assert (g['n_kept'], g['n_left_out']) == (3, 1)
+    assert a.metacell_groups(group_by=['grp'], cells_per_group='min')['cells_per_group'] == 41
+    _, every = _run(a, mode='annotation', group_by=['grp'], min_cells=1)
+    assert list(every.obs_names) == list(sizes) and every.obs['n_cells'].tolist() == [300, 250, 41, 9]
+    # by similarity the floor does not apply: a metacell's size comes from gamma
+    _, sim = _run(a, gamma=20)
+    assert 'min_cells' not in a._action_history[-1]['params'] and sim.n_obs > 3
 
 
 def _members(a, i):
@@ -295,19 +315,24 @@ def test_the_sample_follows_the_seed_and_the_record_can_replay_it():
     step = a._action_history[-1]
     # the record holds the number that was used, not the word that asked for it
     assert step['params']['cells_per_group'] == 10 and step['params']['seed'] == 4
-    assert 'min_cells' not in step['params'] and 'match_depth' not in step['params']
+    assert step['params']['min_cells'] == 10 and 'match_depth' not in step['params']
     _run(a, **step['params'])
     assert (a.adata.obs['metacell'].notna().to_numpy() == first).all()
     _run(a, mode='annotation', group_by=['grp'], cells_per_group='min', seed=5)
     assert (a.adata.obs['metacell'].notna().to_numpy() != first).any()
 
 
-def test_plain_annotation_run_records_none_of_the_new_options():
+def test_plain_annotation_run_records_the_floor_and_nothing_else_new():
     a = _uneven()
     summary, m = _run(a, mode='annotation', group_by=['grp'])
+    # the floor is always written down: a record without it predates the
+    # default of 10 and means every group was kept
     assert a._action_history[-1]['params'] == {
-        'mode': 'annotation', 'aggregation': 'sum', 'layer': 'counts', 'key_added': 'metacell', 'group_by': ['grp']}
-    assert summary['balance'] is None and summary['depth_target'] is None
+        'mode': 'annotation', 'aggregation': 'sum', 'layer': 'counts', 'key_added': 'metacell', 'group_by': ['grp'],
+        'min_cells': 10}
+    assert summary['balance'] == {'min_cells': 10, 'cells_per_group': None, 'n_groups': 4, 'n_kept': 4,
+                                  'n_left_out': 0, 'left_out': []}
+    assert summary['depth_target'] is None
     assert 'n_cells_available' not in m.obs.columns and 'n_counts_summed' not in m.obs.columns
 
 
@@ -370,17 +395,32 @@ def test_the_written_record_says_what_was_balanced():
     compile(code, '<metacells>', 'exec')
     for said in ('40 cells drawn at random from each', 'fewer than 20 cells left out', 'thinned to the shallowest'):
         assert said in t.summary, t.summary
+    _run(a, mode='annotation', group_by=['grp'], min_cells=1)
+    plain = codegen.translate(a.analysis_record.steps[-1])
+    assert 'drawn at random' not in plain.summary and 'left out' not in plain.summary and 'thinned' not in plain.summary
+    assert 'min_cells=1' in '\n'.join(plain.code)
+
+
+def test_a_record_from_before_the_floor_replays_with_every_group():
+    # v0.8.0 recorded an annotation run without min_cells and kept every
+    # group; exported as is, it would now drop the groups under 10 cells
+    import dataclasses
+
+    from skopia import codegen
+    a = _uneven()
     _run(a, mode='annotation', group_by=['grp'])
-    plain = codegen.translate(a.analysis_record.steps[-1]).summary
-    assert 'drawn at random' not in plain and 'left out' not in plain and 'thinned' not in plain
+    step = a.analysis_record.steps[-1]
+    old = dataclasses.replace(step, params={k: v for k, v in step.params.items() if k != 'min_cells'})
+    assert 'min_cells=1' in '\n'.join(codegen.translate(old).code)
+    assert 'min_cells=10' in '\n'.join(codegen.translate(step).code)
+    _run(a, gamma=20)
+    assert 'min_cells' not in '\n'.join(codegen.translate(a.analysis_record.steps[-1]).code)
 
 
 def test_balance_options_are_refused_where_they_cannot_apply():
     a = _uneven()
     with pytest.raises(ValueError, match='by annotation'):
         a.prepare_metacells(cells_per_group='min')
-    with pytest.raises(ValueError, match='by annotation'):
-        a.prepare_metacells(min_cells=5)
     with pytest.raises(ValueError, match='by annotation'):
         a.prepare_metacells(match_depth=True)
     with pytest.raises(ValueError, match='raw counts'):
@@ -475,6 +515,7 @@ def test_defaults_agree_between_adaptor_and_route():
     for name in ('mode', 'gamma', 'group_by', 'within', 'purity_columns', 'graph_key', 'aggregation', 'layer',
                  'key_added', 'seed', 'min_cells', 'cells_per_group', 'match_depth'):
         assert adaptor[name].default == getattr(request, name), name
+    assert adaptor['min_cells'].default == 10
     groups = inspect.signature(DataAdaptor.metacell_groups).parameters
     preview = routes.MetacellGroupsRequest(group_by=['x'])
     for name in ('min_cells', 'cells_per_group', 'match_depth', 'seed', 'aggregation', 'layer'):

@@ -11,7 +11,7 @@ There are two ways to group the cells.
 
 **By similarity** follows SuperCell ([Bilous et al. 2022](../../references.md#bilous2022)): walktrap community detection ([Pons & Latapy 2006](../../references.md#pons2006)) on the kNN graph the dataset already has, with the merge tree cut so that the number of metacells is the number of cells divided by *cells per metacell* (the graining level, gamma). No new embedding or graph is computed, so the metacells reflect the genes, PCs and neighbors you chose. Optionally, no metacell may mix the labels of a column you pick (the sample, or a cell type annotation): edges between cells with different labels are ignored, so the metacells are built separately inside each label. A review of the methods ([Bilous et al. 2024](../../references.md#bilous2024)) recommends building metacells per sample or condition for this reason, and per annotation when one is trusted.
 
-**By annotation** makes one metacell per combination of the labels you pick, for example each cell type in each sample. This is a pseudobulk. The combinations rarely hold similar numbers of cells, so the tool shows their sizes as soon as you pick columns and can leave out small groups, draw the same number of cells from every group, and bring every profile to the same total counts; see [Groups of unequal size](#groups-of-unequal-size).
+**By annotation** makes one metacell per combination of the labels you pick, for example each cell type in each sample. This is a pseudobulk. The combinations rarely hold similar numbers of cells, so the tool shows their sizes as soon as you pick columns. Combinations of fewer than 10 cells are left out unless you lower that floor, and the tool can also draw the same number of cells from every group and bring every profile to the same total counts; see [Groups of unequal size](#groups-of-unequal-size).
 
 Either way the member cells are then **aggregated**: the sum of raw counts, or the mean of the current matrix.
 
@@ -43,7 +43,7 @@ In the new dataset, start at **Normalize** when it holds summed counts ([Preproc
 | **kNN graph** | the dataset default graph | The graph walktrap runs on |
 | **Keep each metacell within** | none | Label columns no metacell may mix |
 | **Group cells by** | none | By annotation: one metacell per combination of these columns' labels |
-| **Leave out groups under** | 1 (none left out) | By annotation: a combination with fewer cells makes no metacell |
+| **Leave out groups under** | 10 | By annotation: a combination with fewer cells makes no metacell. Set it to 1 to keep every combination. |
 | **Same number of cells in every group** | off | By annotation: each profile is made from that many cells drawn at random from its group. The number defaults to the smallest group that passed the floor; a group with fewer cells than the number is left out. |
 | **Same total counts in every profile** | off | By annotation, summed counts only: counts are removed at random from each profile until all match the shallowest one |
 | **Seed** | 0 | Fixes the cells drawn and the counts removed; shown when either of the two options above is on |
@@ -59,7 +59,7 @@ In the new dataset, start at **Normalize** when it holds summed counts ([Preproc
 
 Label combinations differ in size by orders of magnitude, and a profile summed over 5 cells is not comparable with one summed over 5,000. Two things differ. The summed profile has fewer counts, so fewer genes are detected and low values are noisier; and it averages over fewer cells, so it reflects those few cells more than the population. The three **Group size** settings address these separately.
 
-**Leave out groups under** drops combinations too small to stand for anything. **Same number of cells in every group** makes each profile from the same number of cells, drawn uniformly at random without replacement. The default number is the size of the smallest group that passed the floor, so set the floor first: with a floor of 1, a single one-cell combination would reduce every profile to one cell. Typing a larger number leaves out the groups that cannot supply it. The lines under the column pills show the result before you run.
+**Leave out groups under** drops combinations too small to stand for a population, 10 cells by default. **Same number of cells in every group** makes each profile from the same number of cells, drawn uniformly at random without replacement. The default number is the size of the smallest group that passed the floor, so the floor decides it: lowered to 1, a single one-cell combination would reduce every profile to one cell. Typing a larger number leaves out the groups that cannot supply it. The lines under the column pills show the result before you run.
 
 Cells are never chosen by their depth. A cell's total counts follow its type, its cell-cycle phase and its quality, so drawing cells to match depth ranges across groups would draw the atypical cells of each group. Depth is handled on the summed counts instead: **Same total counts in every profile** removes counts at random from each profile until all match the shallowest, which is what sequencing every profile to that depth would have given. Each count is equally likely to stay, so a profile's composition is kept in expectation and the totals come out exactly equal.
 
@@ -67,8 +67,8 @@ Equal cells do not give equal depth. On a 700-cell mouse gastrulation dataset (7
 
 | Setting | Groups | Summed counts per profile | Genes detected per profile |
 |---|---|---|---|
-| Every cell | 25 | 1,900 to 870,330 (458-fold) | 1,283 to 12,549 |
-| Floor of 10 cells | 18 | 103,796 to 870,330 (8.4-fold) | 8,536 to 12,549 |
+| Floor of 1 (every cell) | 25 | 1,900 to 870,330 (458-fold) | 1,283 to 12,549 |
+| Floor of 10 (the default) | 18 | 103,796 to 870,330 (8.4-fold) | 8,536 to 12,549 |
 | Floor of 10, 12 cells per group (seed 0) | 18 | 103,796 to 222,148 (2.1-fold) | 8,536 to 10,469 |
 | Floor of 10, 12 cells per group, same total counts | 18 | 103,796 in each | 8,275 to 9,464 |
 | Floor of 10, every cell, same total counts | 18 | 103,796 in each | 8,349 to 9,303 |

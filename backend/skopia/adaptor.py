@@ -11537,7 +11537,7 @@ class DataAdaptor:
     def metacell_groups(
         self,
         group_by: list[str] | None = None,
-        min_cells: int = 1,
+        min_cells: int = 10,
         cells_per_group: int | str | None = None,
         match_depth: bool = False,
         aggregation: str = 'auto',
@@ -11612,7 +11612,7 @@ class DataAdaptor:
         key_added: str = 'metacell',
         active_cell_indices: list[int] | None = None,
         seed: int = 0,
-        min_cells: int = 1,
+        min_cells: int = 10,
         cells_per_group: int | str | None = None,
         match_depth: bool = False,
     ) -> tuple[Callable[..., dict[str, Any]], Callable[[dict[str, Any]], tuple[dict[str, Any], Any]]]:
@@ -11644,8 +11644,12 @@ class DataAdaptor:
             layer: the matrix to aggregate, overriding that choice (``X`` or
                 a layer name).
             active_cell_indices: only these cells are grouped.
-            min_cells: ``annotation`` only. A label combination with fewer
-                cells makes no metacell.
+            min_cells: ``annotation`` only (by similarity a metacell's
+                size comes from gamma, and this is not read). A label
+                combination with fewer cells makes no metacell. 10 by
+                default, Patrick's choice: a combination of a few cells is
+                not a population, and it would otherwise set what
+                ``cells_per_group='min'`` means. 1 keeps every combination.
             cells_per_group: ``annotation`` only. Every metacell is the
                 aggregate of this many of its combination's cells, drawn at
                 random (``seed``): ``'min'`` is the smallest combination that
@@ -11702,9 +11706,9 @@ class DataAdaptor:
             plan = mc.balance_plan(sizes_all, min_cells, cells_per_group)
             gamma_used = None
         else:
-            if min_cells != 1 or cells_per_group is not None or match_depth:
+            if cells_per_group is not None or match_depth:
                 raise ValueError(
-                    "min_cells, cells_per_group and match_depth apply to grouping by annotation; "
+                    "cells_per_group and match_depth apply to grouping by annotation; "
                     "metacells grouped by similarity take their size from gamma.")
             group_cols = []
             within_cols = self._label_columns(within, 'within')
@@ -11737,9 +11741,10 @@ class DataAdaptor:
         balanced = False
         if mode == 'annotation':
             params['group_by'] = group_cols
-            balanced = int(min_cells) > 1 or plan['cells_per_group'] is not None
-            if int(min_cells) > 1:
-                params['min_cells'] = int(min_cells)
+            balanced = True
+            # Always recorded: a record without it predates the default of
+            # 10 and kept every combination (codegen replays it with 1).
+            params['min_cells'] = int(min_cells)
             if plan['cells_per_group'] is not None:
                 # the number, not 'min': the record then replays the same groups
                 params['cells_per_group'] = plan['cells_per_group']

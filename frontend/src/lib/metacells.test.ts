@@ -18,7 +18,7 @@ const defaults: MetacellDefaults = {
 const form: MetacellForm = {
   mode: 'similarity', gamma: null, graphKey: '', within: [], groupBy: [], purityColumns: [],
   aggregation: 'auto', keyAdded: 'metacell',
-  minCells: 1, equalCells: false, cellsPerGroup: null, matchDepth: false, seed: 0,
+  minCells: 10, equalCells: false, cellsPerGroup: null, matchDepth: false, seed: 0,
 }
 
 const groups: MetacellGroups = {
@@ -72,7 +72,7 @@ describe('metacellRequest', () => {
     })
     expect(metacellRequest({ ...f, mode: 'annotation' })).toEqual({
       mode: 'annotation', aggregation: 'auto', key_added: 'metacell',
-      group_by: ['celltype'], purity_columns: ['celltype'],
+      group_by: ['celltype'], purity_columns: ['celltype'], min_cells: 10,
     })
   })
   it('falls back to the default column name', () => {
@@ -108,8 +108,9 @@ describe('summary', () => {
 describe('balanced annotation runs', () => {
   const ann = { ...form, mode: 'annotation' as const, groupBy: ['celltype', 'sample'] }
   it('sends the balance options only when they are set, and only by annotation', () => {
-    expect(metacellRequest({ ...ann, minCells: 10 })).toMatchObject({ min_cells: 10 })
-    expect(metacellRequest(ann)).not.toHaveProperty('min_cells')
+    // the floor always goes with an annotation run: the form's value is the one used
+    expect(metacellRequest(ann)).toMatchObject({ min_cells: 10 })
+    expect(metacellRequest({ ...ann, minCells: 1 })).toMatchObject({ min_cells: 1 })
     expect(metacellRequest(ann)).not.toHaveProperty('cells_per_group')
     expect(metacellRequest(ann)).not.toHaveProperty('seed')
     // a blank number means the smallest group
@@ -128,7 +129,7 @@ describe('balanced annotation runs', () => {
       aggregation: 'sum', seed: 2,
     })
     expect(groupsRequest(ann)).toEqual({
-      group_by: ['celltype', 'sample'], min_cells: 1, cells_per_group: null, match_depth: false,
+      group_by: ['celltype', 'sample'], min_cells: 10, cells_per_group: null, match_depth: false,
       aggregation: 'auto', seed: 0,
     })
   })
