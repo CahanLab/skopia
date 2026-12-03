@@ -715,14 +715,14 @@ REGISTRY: dict[str, ActionSpec] = {
         ),
     ),
 
-    'core_clusters': ActionSpec(
-        label='Core clusters', fidelity=SKOPIA, imports=SKOPIA_API,
-        code=_two_phase_on_selection('prepare_core_clusters'), replays_selection=True,
+    'tight_clusters': ActionSpec(
+        label='Tight clusters', fidelity=SKOPIA, imports=SKOPIA_API,
+        code=_two_phase_on_selection('prepare_tight_clusters'), replays_selection=True,
         summary=lambda p, r: (
-            f"Core clusters: {_n(p.get('n_partitions'))} Leiden partitions at resolutions "
+            f"Tight clusters: {_n(p.get('n_partitions'))} Leiden partitions at resolutions "
             f"{p.get('resolution_min')} to {p.get('resolution_max')}"
             + (f" over `{p['graph_key']}`" if p.get('graph_key') else '')
-            + f", cells with stability ≥ {p.get('threshold')} kept → {_n(r.get('n_cores'))} cores holding "
+            + f", cells with stability ≥ {p.get('threshold')} kept → {_n(r.get('n_tight_clusters'))} tight clusters holding "
             f"{_n(r.get('n_assigned'))} of {_n(r.get('n_cells'))} cells in `.obs['{r.get('key_added')}']` "
             f"(stability in `.obs['{r.get('score_column')}']`)."
         ),

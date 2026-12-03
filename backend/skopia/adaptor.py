@@ -920,7 +920,7 @@ RESERVED_SUBSET_NAMES = frozenset({'spatial', 'neighbors', 'pca', 'umap', 'leide
 # one prefix extends another; none do today.
 OBS_PREFIX_GROUPS = (
     'UCell_', 'LR_', 'SCN_', 'contour_', SUBSET_OBS_PREFIX, 'territory_',
-    'cnv', 'leiden', 'louvain', 'dpt_', 'core',
+    'cnv', 'leiden', 'louvain', 'dpt_', 'tight',
 )
 
 # Value pairs whose True side needs no asking when converting to boolean.
@@ -966,9 +966,9 @@ _TEXT_DEFAULTS: dict[str, Any] = {
 # uns['diffmap_evals'] has room for one map; DPT needs both, for any map.
 DIFFMAP_UNS = 'skopia_diffmaps'
 DPT_UNS = 'skopia_dpt'
-#: Core-cluster runs, keyed by their label column: a JSON string each (h5ad
-#: refuses the nested per-core table).
-CORE_UNS = 'skopia_core_clusters'
+#: Tight-cluster runs, keyed by their label column: a JSON string each (h5ad
+#: refuses the nested per-cluster table).
+TIGHT_UNS = 'skopia_tight_clusters'
 _LINE_DEFAULTS: dict[str, Any] = {
     'dimX': 0, 'dimY': 1, 'smoothedPoints': None, 'drawType': 'pencil',
     'closed': False, 'visible': True, 'strokeColor': '#4ecdc4',
@@ -1078,6 +1078,7 @@ class DataAdaptor:
             self.adata, source_kind = load_dataset_file(self.filepath)
         self._normalized_adata: anndata.AnnData | None = None
         self._migrate_legacy_uns_keys()
+        self._migrate_core_cluster_keys()
         self._restore_string_columns()
         self._drawn_lines: list[dict[str, Any]] = self._restore_lines()
         self._text_annotations: list[dict[str, Any]] = self._restore_text_annotations()
@@ -3553,11 +3554,11 @@ class DataAdaptor:
         # A subset's Leiden or pseudotime result is recorded by column name;
         # without this the renamed column would drop out of the subset tree.
         self._subset_rename_obs_key(column, name)
-        # A core-cluster run's record names its stability column; it follows
+        # A tight-cluster run's record names its stability column; it follows
         # the labels so deleting the subset still finds both.
-        cores = self.adata.uns.get(CORE_UNS)
-        if isinstance(cores, Mapping) and column in cores:
-            self.adata.uns[CORE_UNS] = {(name if k == column else k): v for k, v in cores.items()}
+        runs = self.adata.uns.get(TIGHT_UNS)
+        if isinstance(runs, Mapping) and column in runs:
+            self.adata.uns[TIGHT_UNS] = {(name if k == column else k): v for k, v in runs.items()}
         result = {'column': column, 'new_name': name, 'moved_colors': colors is not None}
         self._log_action('rename_obs_column', {'column': column, 'new_name': name}, result)
         return result
@@ -4314,6 +4315,51 @@ class DataAdaptor:
             value = uns.pop(old)
             if new not in uns:
                 uns[new] = value
+
+    def _migrate_core_cluster_keys(self) -> None:
+        """Read tight-cluster runs saved while the tool was called Core clusters.
+
+        That name lasted one day on ``main`` (2026-12-02, never released), but
+        files were saved with it: runs under ``uns['skopia_core_clusters']``
+        with ``n_cores`` / ``cores`` fields, and a subset's record of them
+        under the step ``core``. Columns keep the names they were given
+        (``core``, ``core_<subset>``). A run already stored under the new key
+        wins, as in ``_migrate_legacy_uns_keys``.
+        """
+        uns = self.adata.uns
+        legacy = uns.pop('skopia_core_clusters', None)
+        if isinstance(legacy, Mapping):
+            store = uns.get(TIGHT_UNS)
+            store = dict(store) if isinstance(store, Mapping) else {}
+            for key, raw in legacy.items():
+                if str(key) in store:
+                    continue
+                try:
+                    record = json.loads(raw)
+                except (TypeError, ValueError):
+                    continue
+                if 'n_cores' in record:
+                    record['n_tight_clusters'] = record.pop('n_cores')
+                if 'cores' in record:
+                    record['clusters'] = record.pop('cores')
+                for point in record.get('curve') or []:
+                    if isinstance(point, dict) and 'n_cores' in point:
+                        point['n_tight_clusters'] = point.pop('n_cores')
+                store[str(key)] = json.dumps(record)
+            if store:
+                uns[TIGHT_UNS] = store
+        registry = self._subset_registry()
+        changed = False
+        for entry in registry.values():
+            derived = entry.get('derived')
+            if isinstance(derived, Mapping) and 'core' in derived:
+                derived = dict(derived)
+                old = derived.pop('core')
+                derived['tight'] = {**(old or {}), **(derived.get('tight') or {})}
+                entry['derived'] = derived
+                changed = True
+        if changed:
+            uns[CELL_SUBSETS_UNS] = registry
 
     def _restore_string_columns(self) -> None:
         """Turn the columns ``uns['skopia_string_columns']`` names back into
@@ -5672,7 +5718,7 @@ class DataAdaptor:
                  if v is None or isinstance(v, (str, int, float, bool, np.generic))}
         if step in ('hvg', 'pca', 'graph'):
             derived[step] = {'key': key, 'params': clean}
-        elif step in ('umap', 'leiden', 'diffmap', 'dpt', 'core'):
+        elif step in ('umap', 'leiden', 'diffmap', 'dpt', 'tight'):
             derived.setdefault(step, {})[key] = clean
         elif step == 'pca_subsets':
             derived.setdefault('pca_subsets', {})[key] = dict(extra or {})
@@ -5686,7 +5732,7 @@ class DataAdaptor:
         changed = False
         for entry in registry.values():
             derived = entry.get('derived') or {}
-            for step in ('leiden', 'dpt', 'core'):
+            for step in ('leiden', 'dpt', 'tight'):
                 rec = derived.get(step)
                 if isinstance(rec, dict) and old in rec:
                     derived[step] = {(new if k == old else k): v for k, v in rec.items()}
@@ -5705,7 +5751,7 @@ class DataAdaptor:
         for step in ('hvg', 'pca', 'graph'):
             if (derived.get(step) or {}).get('key') == key:
                 derived.pop(step)
-        for step in ('umap', 'leiden', 'pca_subsets', 'diffmap', 'dpt', 'core'):
+        for step in ('umap', 'leiden', 'pca_subsets', 'diffmap', 'dpt', 'tight'):
             if isinstance(derived.get(step), dict):
                 derived[step].pop(key, None)
         entry['derived'] = derived
@@ -5811,9 +5857,9 @@ class DataAdaptor:
         # would remove it).
         diffmaps = recorded_keys('diffmap')
         dpts = recorded_keys('dpt')
-        # Core clusters likewise: a dataset run over a graph named like the
-        # subset writes core_<name> too.
-        cores = recorded_keys('core')
+        # Tight clusters likewise: a dataset run over a graph named like the
+        # subset writes tight_<name> too.
+        tight = recorded_keys('tight')
 
         def own(where: str, key: str) -> bool:
             store = {'obsm': self.adata.obsm, 'obsp': self.adata.obsp}.get(where, self.adata.obs.columns)
@@ -5830,7 +5876,7 @@ class DataAdaptor:
             'pca_subsets': [k for k in pc_subsets if own('obsm', k)],
             'diffmap': [k for k in diffmaps if own('obsm', k)],
             'dpt': [c for c in dpts if own('obs', c)],
-            'core': [c for c in cores if own('obs', c)],
+            'tight': [c for c in tight if own('obs', c)],
         }
 
     def _subset_summary(
@@ -6034,8 +6080,8 @@ class DataAdaptor:
                 del self.adata.obs[col]
                 self._forget_registered(DPT_UNS, col)
                 dropped.append(col)
-            for col in derived['core']:
-                dropped.extend(self._drop_core_clusters(col))
+            for col in derived['tight']:
+                dropped.extend(self._drop_tight_clusters(col))
 
             # Shapes and territories drawn on an embedding that is gone have
             # no coordinates left to live in, so they go with it.
@@ -11174,10 +11220,10 @@ class DataAdaptor:
         return result
 
     # =========================================================================
-    # Core clusters
+    # Tight clusters
     # =========================================================================
 
-    def prepare_core_clusters(
+    def prepare_tight_clusters(
         self,
         resolution_min: float = 0.5,
         resolution_max: float = 1.0,
@@ -11185,33 +11231,33 @@ class DataAdaptor:
         threshold: float = 0.9,
         min_size: int = 30,
         seed: int = 0,
-        key_added: str = 'core',
+        key_added: str = 'tight',
         graph_key: str | None = None,
         active_cell_indices: list[int] | None = None,
         cell_subset: str | None = None,
     ) -> tuple[Callable[..., dict[str, Any]], Callable[[dict[str, Any]], dict[str, Any]]]:
         """Label only the cells whose cluster survives re-clustering; see
-        :mod:`skopia.core_clusters` for the method and where its defaults
+        :mod:`skopia.tight_clusters` for the method and where its defaults
         came from.
 
         Reads a connectivity graph the dataset already has and writes
         ``obs[<key>]`` (``C1`` … by decreasing size, ``unassigned`` for the
         cells left out and for cells outside the run) and
         ``obs[<key>_stability]`` (NaN outside the run), plus a record in
-        ``uns['skopia_core_clusters']``.
+        ``uns['skopia_tight_clusters']``.
 
         Args:
-            key_added: label column. Left at ``core``, a non-default graph or
-                a named subset derives its own name (``core_spatial``,
-                ``core_<subset>``), as Leiden does.
+            key_added: label column. Left at ``tight``, a non-default graph or
+                a named subset derives its own name (``tight_spatial``,
+                ``tight_<subset>``), as Leiden does.
             graph_key: obsp connectivity graph; None uses the default graph,
                 or a named subset's own graph when it has one.
             active_cell_indices: run on these cells only (the graph is sliced
                 to them).
             cell_subset: a named subset; its results never land on the
-                dataset's own ``core``.
+                dataset's own ``tight``.
         """
-        from skopia import core_clusters as cc  # noqa: PLC0415
+        from skopia import tight_clusters as cc  # noqa: PLC0415
 
         cc._check(resolution_min, resolution_max, n_partitions, threshold, min_size)
         cell_indices, subset_name = self._resolve_cell_scope(cell_subset, active_cell_indices)
@@ -11226,20 +11272,20 @@ class DataAdaptor:
             prereq = self.check_prerequisites('leiden')
             if not prereq['satisfied']:
                 raise ValueError(
-                    "Core clusters reads a neighbor graph and this dataset has none: "
+                    "Tight clusters reads a neighbor graph and this dataset has none: "
                     "run Neighbors first.")
             source_graph = self._default_graph_key()
             if source_graph not in self.adata.obsp:
-                raise ValueError("Core clusters reads a neighbor graph: run Neighbors first.")
+                raise ValueError("Tight clusters reads a neighbor graph: run Neighbors first.")
 
         if not isinstance(key_added, str) or not key_added.strip():
             raise ValueError("Column name must not be empty.")
-        if key_added != 'core':
+        if key_added != 'tight':
             name = key_added.strip()
         elif subset_name is not None:
-            name = _subset_output_name('core', subset_name, graph_key)
+            name = _subset_output_name('tight', subset_name, graph_key)
         else:
-            name = _default_output_name('core', graph_key)
+            name = _default_output_name('tight', graph_key)
         score_col = f'{name}_stability'
         subset = self._subset_owning_column(name) or self._subset_owning_column(score_col)
         if subset is not None:
@@ -11262,26 +11308,26 @@ class DataAdaptor:
             params['cell_subset'] = subset_name
 
         def compute_fn(report: Callable[[float, str], None] | None = None) -> dict[str, Any]:
-            return cc.core_clusters(
+            return cc.tight_clusters(
                 graph, resolution_min=float(resolution_min), resolution_max=float(resolution_max),
                 n_partitions=int(n_partitions), threshold=float(threshold), min_size=int(min_size),
                 seed=int(seed), report=report)
 
         def apply_fn(result: dict[str, Any]) -> dict[str, Any]:
             if self.n_cells != n_obs:
-                raise ValueError("The dataset's cells changed while core clusters ran; run it again.")
+                raise ValueError("The dataset's cells changed while tight clusters ran; run it again.")
             from datetime import datetime, timezone  # noqa: PLC0415
 
             from skopia.cnv import CLONE_PALETTE  # noqa: PLC0415
 
             where = np.arange(n_obs) if cell_indices is None else np.asarray(cell_indices)
-            names = [f'C{i + 1}' for i in range(int(result['n_cores']))]
+            names = [f'C{i + 1}' for i in range(int(result['n_tight_clusters']))]
             labels = np.full(n_obs, 'unassigned', dtype=object)
             got = result['labels']
             labels[where[got >= 0]] = [names[k] for k in got[got >= 0]]
             self.adata.obs[name] = pd.Categorical(labels, categories=names + ['unassigned'])
-            # Grey for the cells left out, so the cores read against them: the
-            # palette's own greys are skipped, or the eighth core looks unassigned.
+            # Grey for the cells left out, so the tight clusters read against them: the
+            # palette's own greys are skipped, or the eighth tight cluster looks unassigned.
             palette = [c for c in CLONE_PALETTE if c not in ('#7f7f7f', '#c7c7c7')]
             self.adata.uns[f'{name}_colors'] = (
                 [palette[i % len(palette)] for i in range(len(names))] + ['#808080'])
@@ -11289,11 +11335,11 @@ class DataAdaptor:
             score[where] = result['score']
             self.adata.obs[score_col] = score
 
-            cores = []
-            for row in result['cores']:
+            table = []
+            for row in result['clusters']:
                 nearest = row['nearest']
-                cores.append({
-                    'name': names[row['core']],
+                table.append({
+                    'name': names[row['cluster']],
                     'n_cells': row['n_cells'],
                     'mean_stability': row['mean_stability'],
                     'nearest_name': names[nearest] if nearest is not None else None,
@@ -11305,11 +11351,11 @@ class DataAdaptor:
                 'key_added': name,
                 'score_column': score_col,
                 'graph_key': graph_key,
-                'n_cores': int(result['n_cores']),
+                'n_tight_clusters': int(result['n_tight_clusters']),
                 'n_cells': n_cells,
                 'n_assigned': int(result['n_assigned']),
                 'fraction_assigned': (float(result['n_assigned']) / n_cells) if n_cells else 0.0,
-                'cores': cores,
+                'clusters': table,
                 'curve': result['curve'],
                 'resolutions': result['resolutions'],
                 'clusters_per_partition': result['clusters_per_partition'],
@@ -11331,23 +11377,23 @@ class DataAdaptor:
                 'params': params,
                 **{k: v for k, v in summary.items() if k not in ('status', 'key_added')},
             }
-            store = self.adata.uns.get(CORE_UNS)
+            store = self.adata.uns.get(TIGHT_UNS)
             store = dict(store) if isinstance(store, Mapping) else {}
             store[name] = json.dumps(record)
-            self.adata.uns[CORE_UNS] = store
+            self.adata.uns[TIGHT_UNS] = store
             if subset_name is not None:
-                self._subset_record_step(subset_name, 'core', name, {
+                self._subset_record_step(subset_name, 'tight', name, {
                     'threshold': float(threshold), 'graph_key': graph_key})
-            self._log_action('core_clusters', params, {
-                k: summary[k] for k in ('key_added', 'score_column', 'n_cores', 'n_cells', 'n_assigned')
+            self._log_action('tight_clusters', params, {
+                k: summary[k] for k in ('key_added', 'score_column', 'n_tight_clusters', 'n_cells', 'n_assigned')
             }, subset=cell_indices)
             return summary
 
         return compute_fn, apply_fn
 
-    def core_cluster_results(self) -> list[dict[str, Any]]:
-        """Stored core-cluster runs whose label column still exists."""
-        store = self.adata.uns.get(CORE_UNS)
+    def tight_cluster_results(self) -> list[dict[str, Any]]:
+        """Stored tight-cluster runs whose label column still exists."""
+        store = self.adata.uns.get(TIGHT_UNS)
         if not isinstance(store, Mapping):
             return []
         out = []
@@ -11362,10 +11408,10 @@ class DataAdaptor:
                 out.append({**rec, 'key': str(key)})
         return out
 
-    def _drop_core_clusters(self, key: str) -> list[str]:
-        """Remove a core-cluster run: labels, colours, stability column, record."""
+    def _drop_tight_clusters(self, key: str) -> list[str]:
+        """Remove a tight-cluster run: labels, colours, stability column, record."""
         dropped = []
-        store = self.adata.uns.get(CORE_UNS)
+        store = self.adata.uns.get(TIGHT_UNS)
         store = dict(store) if isinstance(store, Mapping) else {}
         score_col = f'{key}_stability'
         raw = store.pop(key, None)
@@ -11380,9 +11426,9 @@ class DataAdaptor:
                 dropped.append(col)
         self.adata.uns.pop(f'{key}_colors', None)
         if store:
-            self.adata.uns[CORE_UNS] = store
+            self.adata.uns[TIGHT_UNS] = store
         else:
-            self.adata.uns.pop(CORE_UNS, None)
+            self.adata.uns.pop(TIGHT_UNS, None)
         return dropped
 
     # =========================================================================

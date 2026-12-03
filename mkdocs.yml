@@ -152,7 +152,7 @@ nav:
       - Analyze:
           - Preprocess: guide/analyze/preprocess.md
           - PCA, neighbors, UMAP, Leiden: guide/analyze/cell-analysis.md
-          - Core clusters: guide/analyze/core-clusters.md
+          - Tight clusters: guide/analyze/tight-clusters.md
           - Metacells: guide/analyze/metacells.md
           - Diffusion maps and pseudotime: guide/analyze/diffusion.md
           - Differential expression and markers: guide/analyze/differential-expression.md

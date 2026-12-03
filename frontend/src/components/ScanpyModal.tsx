@@ -4,7 +4,7 @@ import { useStore, ScanpyActionRecord, PCASubsetSummary, userConfigGet } from '.
 import TaskProgress from './TaskProgress'
 import { appendDataset, pollTask, cancelTask, runDiffExp, fetchGeneMask, usePcaLoadings, fetchPcaSubsets, createPcaSubset, deletePcaSubset, createCellSubset, refreshCellSubsets } from '../hooks/useData'
 import { SUBSET_SCOPED_OPS, scopedOutput, suggestSubsetName, isUsableSubsetName, sanitizeSubsetName, indicesFromMask, subsetGraphKey, subsetPcaKey } from '../lib/cellSubsets'
-import { coreClustersMessage, type CoreClustersResult } from '../lib/coreClusters'
+import { tightClustersMessage, type TightClustersResult } from '../lib/tightClusters'
 import { pcSourceOptions } from '../lib/pcaSubsets'
 import { defaultGraphKey } from '../lib/graphChoice'
 import { FilterCellsQcPanel, FilterCellsDistributions } from './FilterCellsQcPanel'
@@ -200,9 +200,9 @@ interface CategoryDef {
 // Scanpy function definitions organized by category
 // Operations that run on a chosen kNN graph and name their output after it
 // (X_umap_spatial, leiden_spatial, X_diffmap_spatial).
-const GRAPH_NAMED_OPS: ReadonlySet<string> = new Set(['umap', 'leiden', 'diffmap', 'core_clusters'])
+const GRAPH_NAMED_OPS: ReadonlySet<string> = new Set(['umap', 'leiden', 'diffmap', 'tight_clusters'])
 // Label columns that start at their base name rather than blank.
-const LABEL_BASE: Readonly<Record<string, string>> = { leiden: 'leiden', core_clusters: 'core' }
+const LABEL_BASE: Readonly<Record<string, string>> = { leiden: 'leiden', tight_clusters: 'tight' }
 
 const SCANPY_FUNCTIONS: Record<string, CategoryDef> = {
   preprocessing: {
@@ -342,18 +342,18 @@ const SCANPY_FUNCTIONS: Record<string, CategoryDef> = {
           { name: 'key_added', label: 'Column name', type: 'text', default: 'leiden', description: 'Name for cluster labels' },
         ],
       },
-      core_clusters: {
-        label: 'Core clusters',
-        description: 'Label only the cells whose cluster survives re-clustering, and leave the rest unassigned. Leiden runs several times over a range of resolutions with different seeds; each cell is scored by how reliably it stays inside its cluster (stability, 0 to 1), and the stable cells that remain connected form the cores. For populations with continuous structure, where Leiden boundaries move from run to run. Writes the labels (C1, C2, … by size; unassigned elsewhere) and a <column>_stability score to .obs. The result lists what other thresholds would give, so a second run can be dialled from the first.',
+      tight_clusters: {
+        label: 'Tight clusters',
+        description: 'Label only the cells whose cluster survives re-clustering, and leave the rest unassigned. Leiden runs several times over a range of resolutions with different seeds; each cell is scored by how reliably it stays inside its cluster (stability, 0 to 1), and the stable cells that remain connected form the tight clusters. For populations with continuous structure, where Leiden boundaries move from run to run. Writes the labels (C1, C2, … by size; unassigned elsewhere) and a <column>_stability score to .obs. The result lists what other thresholds would give, so a second run can be dialled from the first.',
         prerequisites: ['neighbors'],
         params: [
           { name: 'graph_key', label: 'kNN graph', type: 'graph_select', default: '', emptyLabel: 'Dataset default graph', description: 'Which cell-cell graph to cluster.' },
           { name: 'resolution_min', label: 'Resolution from', type: 'number', default: 0.5, description: 'Lowest Leiden resolution in the ensemble' },
-          { name: 'resolution_max', label: 'Resolution to', type: 'number', default: 1.0, description: 'Highest Leiden resolution. Higher gives more, smaller cores; too high and Leiden splits homogeneous groups at random, leaving nothing stable.' },
+          { name: 'resolution_max', label: 'Resolution to', type: 'number', default: 1.0, description: 'Highest Leiden resolution. Higher gives more, smaller tight clusters; too high and Leiden splits homogeneous groups at random, leaving nothing stable.' },
           { name: 'threshold', label: 'Stability threshold', type: 'number', default: 0.9, description: 'A cell is kept when a short random walk from it ends in its own cluster with at least this probability, averaged over the partitions. Lower keeps more cells.' },
-          { name: 'min_size', label: 'Min cells per core', type: 'number', default: 30, description: 'Smaller cores are dropped' },
+          { name: 'min_size', label: 'Min cells per tight cluster', type: 'number', default: 30, description: 'Smaller tight clusters are dropped' },
           { name: 'n_partitions', label: 'Partitions', type: 'number', default: 10, description: 'Leiden runs in the ensemble, evenly spaced over the resolution range, each with its own seed' },
-          { name: 'key_added', label: 'Column name', type: 'text', default: 'core', description: 'Name for the core labels; the score goes to <name>_stability' },
+          { name: 'key_added', label: 'Column name', type: 'text', default: 'tight', description: 'Name for the tight cluster labels; the score goes to <name>_stability' },
         ],
       },
       compare_cells: {
@@ -1215,7 +1215,7 @@ export default function ScanpyModal() {
   // Load layer + graph lists when any function that consumes them is selected.
   useEffect(() => {
     const needsLayers = ['smooth', 'gene_pca', 'gene_neighbors', 'build_gene_graph', 'sum_counts_by_pattern', 'sum_counts_by_species'].includes(selectedFunction)
-    const needsGraphs = ['smooth', 'umap', 'leiden', 'diffmap', 'core_clusters'].includes(selectedFunction)
+    const needsGraphs = ['smooth', 'umap', 'leiden', 'diffmap', 'tight_clusters'].includes(selectedFunction)
     if (!needsLayers && !needsGraphs) return
     if (needsLayers) {
       fetch(appendDataset(`${API_BASE}/scanpy/layers`))
@@ -1849,8 +1849,8 @@ export default function ScanpyModal() {
         } catch {
           console.error('Failed to fetch gene modules for folder creation')
         }
-      } else if (data.n_cores !== undefined) {
-        message = coreClustersMessage(data as unknown as CoreClustersResult)
+      } else if (data.n_tight_clusters !== undefined) {
+        message = tightClustersMessage(data as unknown as TightClustersResult)
       } else if (data.n_clusters !== undefined) {
         // leiden cell clustering result
         const over = data.graph_key ? ` over ${data.graph_key}` : ''
@@ -1936,7 +1936,7 @@ export default function ScanpyModal() {
       addScanpyAction(actionRecord)
 
       // Refresh schema if data shape may have changed
-      if (['filter_genes', 'exclude_genes', 'filter_cells', 'pca', 'umap', 'leiden', 'core_clusters', 'diffmap', 'cluster_genes', 'spatial_autocorr', 'highly_variable_genes', 'contourize', 'embedding_from_obs', 'sum_counts_by_pattern', 'sum_counts_by_species', 'add_var_species_column', 'rename_genes', 'assign_species', 'add_var_boolean', 'calculate_qc_metrics'].includes(selectedFunction)) {
+      if (['filter_genes', 'exclude_genes', 'filter_cells', 'pca', 'umap', 'leiden', 'tight_clusters', 'diffmap', 'cluster_genes', 'spatial_autocorr', 'highly_variable_genes', 'contourize', 'embedding_from_obs', 'sum_counts_by_pattern', 'sum_counts_by_species', 'add_var_species_column', 'rename_genes', 'assign_species', 'add_var_boolean', 'calculate_qc_metrics'].includes(selectedFunction)) {
         await refreshSchema()
         // Also refresh obs summaries so Cell Manager shows new/updated columns (e.g. leiden clusters, contour levels)
         refreshObsSummaries()
@@ -1952,7 +1952,7 @@ export default function ScanpyModal() {
       }
 
       // Invalidate cached colorBy so it re-fetches (e.g. leiden labels changed)
-      if (['leiden', 'core_clusters', 'filter_cells'].includes(selectedFunction)) {
+      if (['leiden', 'tight_clusters', 'filter_cells'].includes(selectedFunction)) {
         setColorBy(null)
       }
 

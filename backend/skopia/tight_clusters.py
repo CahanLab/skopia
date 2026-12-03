@@ -1,4 +1,4 @@
-"""Core clusters: only the cells a clustering can be trusted on.
+"""Tight clusters: only the cells a clustering can be trusted on.
 
 Leiden gives every cell a label. In a population with continuous structure
 (limb mesenchymal progenitors, say) most of its boundaries fall where nothing
@@ -20,13 +20,13 @@ carried out on the kNN graph the dataset already has:
    differently, scores lower.
 3. Keep the cells at or above a threshold and join them along the graph's
    edges that most partitions do not cut. Each connected group of at least
-   ``min_size`` cells is a core.
+   ``min_size`` cells is a tight cluster.
 
 Alternatives were tried on two simulations and on E11.5 limb mesenchyme
-before this was chosen (docs/measurements/2026-12-02-core-clusters.md): kNN
+before this was chosen (docs/measurements/2026-12-02-tight-clusters.md): kNN
 density, HDBSCAN in PCA space, strict consensus (cells never separated) and
 extreme points of a diffusion map each failed on at least one of them.
-``benchmarks/core_clusters/run.py`` reproduces the numbers quoted below.
+``benchmarks/tight_clusters/run.py`` reproduces the numbers quoted below.
 
 Pure: a sparse graph in, arrays and plain dicts out.
 """
@@ -48,7 +48,7 @@ WALK_STEPS = 3
 #: An edge joins two kept cells when at least this share of the partitions put
 #: its ends in one cluster.
 MIN_EDGE_AGREEMENT = 0.5
-#: Thresholds the result reports cores and coverage for, so a second run can
+#: Thresholds the result reports tight clusters and coverage for, so a second run can
 #: be dialled from the first.
 CURVE_THRESHOLDS = (0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95)
 
@@ -76,7 +76,7 @@ def _undirected(connectivities: Any) -> sparse.csr_matrix:
     if g.shape[0] != g.shape[1]:
         raise ValueError(f"The graph must be square, got shape {g.shape}")
     if g.nnz and g.data.min() < 0:
-        raise ValueError("The graph has negative weights; core clusters needs a connectivity graph.")
+        raise ValueError("The graph has negative weights; tight clusters needs a connectivity graph.")
     g = g.maximum(g.T).tolil()
     g.setdiag(0)
     g = g.tocsr()
@@ -128,7 +128,7 @@ def _stability(g: sparse.csr_matrix, partitions: np.ndarray) -> tuple[np.ndarray
     return np.clip(score / r, 0.0, 1.0), agreement
 
 
-def _cores(g: sparse.csr_matrix, score: np.ndarray, agreement: sparse.csr_matrix,
+def _tight(g: sparse.csr_matrix, score: np.ndarray, agreement: sparse.csr_matrix,
            threshold: float, min_size: int) -> np.ndarray:
     """Labels 0..K-1 by decreasing size, -1 for the cells left out."""
     keep = score >= threshold
@@ -147,13 +147,13 @@ def _cores(g: sparse.csr_matrix, score: np.ndarray, agreement: sparse.csr_matrix
 
 
 def _table(labels: np.ndarray, score: np.ndarray, partitions: np.ndarray) -> list[dict[str, Any]]:
-    """Per core: size, mean stability, and the core most partitions group it
+    """Per tight cluster: size, mean stability, and the tight cluster most partitions group it
     with (``nearest``) and how often (``nearest_agreement``): 0 means no
     partition ever put the two in one cluster."""
     k = int(labels.max()) + 1 if (labels >= 0).any() else 0
     if k == 0:
         return []
-    # each core's majority cluster in each partition
+    # each tight cluster's majority cluster in each partition
     majority = np.array([[np.bincount(part[labels == c]).argmax() for part in partitions] for c in range(k)])
     same = (majority[:, None, :] == majority[None, :, :]).mean(axis=2)
     np.fill_diagonal(same, -1.0)
@@ -161,7 +161,7 @@ def _table(labels: np.ndarray, score: np.ndarray, partitions: np.ndarray) -> lis
     for c in range(k):
         nearest = int(np.argmax(same[c])) if k > 1 else None
         rows.append({
-            'core': c,
+            'cluster': c,
             'n_cells': int((labels == c).sum()),
             'mean_stability': float(score[labels == c].mean()),
             'nearest': nearest,
@@ -170,7 +170,7 @@ def _table(labels: np.ndarray, score: np.ndarray, partitions: np.ndarray) -> lis
     return rows
 
 
-def core_clusters(
+def tight_clusters(
     connectivities: Any,
     *,
     resolution_min: float = 0.5,
@@ -181,36 +181,36 @@ def core_clusters(
     seed: int = 0,
     report: Report | None = None,
 ) -> dict[str, Any]:
-    """Core clusters of a connectivity graph.
+    """Tight clusters of a connectivity graph.
 
     Args:
         connectivities: cells × cells sparse graph (a scanpy or squidpy
             connectivity matrix). Cells without an edge are outside the run.
         resolution_min, resolution_max: the Leiden resolutions the ensemble
-            spans, evenly spaced. The range is the granularity dial: cores are
+            spans, evenly spaced. The range is the granularity dial: tight clusters are
             cells that stay with their cluster at every resolution in it, so a
-            higher top resolution gives more and smaller cores. The top is
+            higher top resolution gives more and smaller tight clusters. The top is
             scanpy's default resolution and not higher because Leiden splits
             a homogeneous group at random once the resolution passes the
             data's structure, and then nothing in the group is stable: two
-            clean 250-cell groups gave no core at all over 0.5 to 1.5, and
+            clean 250-cell groups gave no tight cluster at all over 0.5 to 1.5, and
             two complete ones over 0.5 to 1.0.
         n_partitions: how many partitions, each with its own seed.
-        threshold: stability a cell needs to be kept. At 0.9 the cores of
+        threshold: stability a cell needs to be kept. At 0.9 the tight clusters of
             both simulations were the true end states (ARI 1.00 among kept
             end-state cells) with 45% and 57% of the transitional cells left
             out; on real progenitor data it is strict (16% of 9,186 E11.5
-            limb mesenchyme cells kept, in 8 cores). ``curve`` in the result
+            limb mesenchyme cells kept, in 8 tight clusters). ``curve`` in the result
             says what other thresholds would give.
-        min_size: cores smaller than this are dropped (their cells unassigned).
+        min_size: tight clusters smaller than this are dropped (their cells unassigned).
         seed: seed of the first partition.
         report: ``report(fraction, message)`` progress callback.
 
     Returns:
-        ``labels`` (int array, -1 unassigned, cores numbered by decreasing
+        ``labels`` (int array, -1 unassigned, tight clusters numbered by decreasing
         size), ``score`` (stability per cell, NaN for cells without edges),
-        ``n_cores``, ``n_cells`` (cells in the run), ``n_assigned``,
-        ``cores`` (per-core table), ``curve`` (cores and fraction assigned at
+        ``n_tight_clusters``, ``n_cells`` (cells in the run), ``n_assigned``,
+        ``clusters`` (per-cluster table), ``curve`` (tight clusters and fraction assigned at
         each of ``CURVE_THRESHOLDS``, plus the run's own threshold),
         ``resolutions`` and ``clusters_per_partition``.
     """
@@ -225,15 +225,15 @@ def core_clusters(
     resolutions = np.linspace(float(resolution_min), float(resolution_max), int(n_partitions))
     partitions = _partitions(g, resolutions, seed, report)
     score, agreement = _stability(g, partitions)
-    sub = _cores(g, score, agreement, threshold, int(min_size))
+    sub = _tight(g, score, agreement, threshold, int(min_size))
 
     thresholds = sorted(set(CURVE_THRESHOLDS) | {float(threshold)})
     curve = []
     for t in thresholds:
-        at = sub if t == threshold else _cores(g, score, agreement, t, int(min_size))
+        at = sub if t == threshold else _tight(g, score, agreement, t, int(min_size))
         curve.append({
             'threshold': float(t),
-            'n_cores': int(at.max()) + 1 if (at >= 0).any() else 0,
+            'n_tight_clusters': int(at.max()) + 1 if (at >= 0).any() else 0,
             'fraction': float((at >= 0).mean()),
         })
 
@@ -242,14 +242,14 @@ def core_clusters(
     full_score = np.full(full.shape[0], np.nan)
     full_score[idx] = score
     if report is not None:
-        report(1.0, "Cores called")
+        report(1.0, "Tight clusters called")
     return {
         'labels': labels,
         'score': full_score,
-        'n_cores': int(sub.max()) + 1 if (sub >= 0).any() else 0,
+        'n_tight_clusters': int(sub.max()) + 1 if (sub >= 0).any() else 0,
         'n_cells': int(len(idx)),
         'n_assigned': int((sub >= 0).sum()),
-        'cores': _table(sub, score, partitions),
+        'clusters': _table(sub, score, partitions),
         'curve': curve,
         'resolutions': [float(r) for r in resolutions],
         'clusters_per_partition': [int(p.max()) + 1 for p in partitions],
