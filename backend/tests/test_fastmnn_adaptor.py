@@ -279,6 +279,23 @@ def test_gene_subset_defaults_to_the_highly_variable_genes_and_can_be_every_gene
     assert _run(a)['n_genes_used'] == N_GENES
 
 
+def test_genes_pooled_from_per_batch_runs_lead_the_default():
+    # Highly Variable Genes run within each sample writes one column per
+    # sample and their union, and may write no plain `highly_variable` at
+    # all (his E11 to E18 time course did not): the union is the gene set an
+    # integration wants, so a run that names none must find it.
+    a = _adaptor()
+    a.adata.var['highly_variable__union'] = np.arange(N_GENES) < 100
+
+    assert a.fastmnn_plan()['default_gene_subset'] == 'highly_variable__union'
+    out = _run(a)
+    assert out['n_genes_used'] == 100 and out['gene_subset_type'] == 'highly_variable__union (auto)'
+
+    del a.adata.var['highly_variable']
+    assert a.fastmnn_plan()['default_gene_subset'] == 'highly_variable__union'
+    assert _run(a)['n_genes_used'] == 100
+
+
 def test_the_gene_panel_mask_does_not_change_the_embedding():
     a, b = _adaptor(), _adaptor()
     b.adata.var['shown'] = np.arange(N_GENES) < 30
@@ -433,6 +450,8 @@ def test_plan_shows_the_tree_the_run_will_merge():
     assert plan['merge_tree'] == _run(a, **asked)['merge_tree'] == [[['s4', 's5'], 's3'], ['s2', 's1']]
     assert a.fastmnn_plan(batch_key='sample', merge_order=['s3', 's1', 's2', 's5', 's4'])['merge_tree'] == [
         [[['s3', 's1'], 's2'], 's5'], 's4']
+    # The dialog asks again on every reorder and skips the matrix read then.
+    assert a.fastmnn_plan(batch_key='sample', assess_scale=False)['x_scale'] is None
     # An automatic order is only known once it has run.
     assert a.fastmnn_plan(batch_key='sample', auto_merge=True)['merge_tree'] is None
     stale = a.fastmnn_plan(batch_key='sample', merge_order=['s1', 'gone'])

@@ -7,7 +7,7 @@ import { sortGeneSetInCategory } from './lib/geneSetOps'
 import { sectionForCut } from './lib/territoryGeometry'
 import { pickSecondEmbedding, pickPreferredEmbedding } from './lib/pickSecondEmbedding'
 import { isDiffmapKey, defaultDiffmapDims } from './lib/diffusion'
-import type { PCASubsetSummary } from './lib/pcaSubsets'
+import type { IntegrationSummary, PCASubsetSummary } from './lib/pcaSubsets'
 export { pickPreferredEmbedding }
 import { loadedSlots, slotAfterUnload, moveItem, paneGrid, activeSlotFrom } from './lib/datasetSlots'
 import type { Workspace } from './lib/workspaceLayout'
@@ -25,6 +25,7 @@ export interface Schema {
   obs_dtypes: Record<string, string>
   score_matrices?: Record<string, string[]>  // gene-set score matrices in .obsm → their column (set) names
   embedding_dims?: Record<string, number>  // embedding name → number of .obsm columns (for the column picker)
+  integrations?: IntegrationSummary[]  // integrated embeddings (fastMNN), offered as a Neighbors PC source
   filename?: string
 }
 
@@ -1027,6 +1028,7 @@ interface AppState {
   isStemFinderModalOpen: boolean
   isCnvModalOpen: boolean
   isMetacellsModalOpen: boolean
+  isFastMnnModalOpen: boolean
   isPseudotimeModalOpen: boolean
   isMultiContourModalOpen: boolean
   isTerritoryPanelOpen: boolean
@@ -1330,6 +1332,7 @@ interface AppState {
   setStemFinderModalOpen: (open: boolean) => void
   setCnvModalOpen: (open: boolean) => void
   setMetacellsModalOpen: (open: boolean) => void
+  setFastMnnModalOpen: (open: boolean) => void
   setPseudotimeModalOpen: (open: boolean) => void
   setMultiContourModalOpen: (open: boolean) => void
   setDefineSectionsOpen: (open: boolean) => void
@@ -1670,6 +1673,7 @@ export const useStore = create<AppState>((set, get) => {
     isStemFinderModalOpen: false,
     isCnvModalOpen: false,
     isMetacellsModalOpen: false,
+    isFastMnnModalOpen: false,
     isPseudotimeModalOpen: false,
     isMultiContourModalOpen: false,
     isDefineSectionsOpen: false,
@@ -2902,6 +2906,7 @@ export const useStore = create<AppState>((set, get) => {
     setStemFinderModalOpen: (open) => set({ isStemFinderModalOpen: open }),  // global
     setCnvModalOpen: (open) => set({ isCnvModalOpen: open }),  // global
     setMetacellsModalOpen: (open) => set({ isMetacellsModalOpen: open }),  // global
+    setFastMnnModalOpen: (open) => set({ isFastMnnModalOpen: open }),  // global
     setPseudotimeModalOpen: (open) => set({ isPseudotimeModalOpen: open }),  // global
     setMultiContourModalOpen: (open) => set({ isMultiContourModalOpen: open }),  // global
     setDefineSectionsOpen: (open) => set({ isDefineSectionsOpen: open }),  // global

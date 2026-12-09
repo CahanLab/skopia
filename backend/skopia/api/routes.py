@@ -3854,6 +3854,7 @@ class FastMnnPlanRequest(BaseModel):
     merge_order: list[str] | None = None
     group_order: list[str] | None = None
     auto_merge: bool = False
+    assess_scale: bool = True
     k: int = 20
     active_cell_indices: list[int] | None = None
     cell_subset: str | None = None

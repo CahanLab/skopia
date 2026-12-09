@@ -11626,12 +11626,16 @@ class DataAdaptor:
         self, gene_subset: Any, use_all_genes: bool, subset_name: str | None,
     ) -> tuple[Any, str | None]:
         """The gene subset a run uses when none is named: the cell subset's
-        own highly variable genes, else the dataset's, else every gene."""
+        own highly variable genes, else the genes pooled from a per-batch
+        Highly Variable Genes run (``highly_variable__union``: a gene
+        variable in one batch only still counts, and such a run can leave no
+        plain ``highly_variable``), else the dataset's, else every gene."""
         if use_all_genes:
             return None, None
         if gene_subset is not None:
             return gene_subset, None
-        candidates = ([f'highly_variable__{subset_name}'] if subset_name else []) + ['highly_variable']
+        candidates = ([f'highly_variable__{subset_name}'] if subset_name else []) + [
+            'highly_variable__union', 'highly_variable']
         for column in candidates:
             if column in self.adata.var.columns:
                 return column, f'{column} (auto)'
@@ -11647,6 +11651,7 @@ class DataAdaptor:
         k: int = 20,
         active_cell_indices: list[int] | None = None,
         cell_subset: str | None = None,
+        assess_scale: bool = True,
     ) -> dict[str, Any]:
         """What the fastMNN tool should offer for this dataset and, once a
         batch column is picked, the batches a run would merge and in which
@@ -11657,6 +11662,12 @@ class DataAdaptor:
         dialog and the run cannot disagree. A column or an order that cannot
         be used comes back in ``error`` beside the lists, not raised: the
         lists are what the user needs to fix it.
+
+        ``assess_scale=False`` leaves ``x_scale`` None. Reading the matrix
+        took 0.6 s of a 0.61 s call on 10,272 cells x 18,011 genes (it
+        samples 2,000 rows, so the cost follows the gene count), and the
+        dialog asks again on every reorder, when the answer cannot have
+        changed.
         """
         from skopia import fastmnn as fm  # noqa: PLC0415
         from skopia import layer_scale  # noqa: PLC0415
@@ -11687,7 +11698,7 @@ class DataAdaptor:
             'gene_columns': gene_columns,
             'default_gene_subset': default_genes,
             'layers': [str(name) for name in self.adata.layers.keys()],
-            'x_scale': layer_scale.assess_matrix_scale(self.adata.X)['verdict'],
+            'x_scale': layer_scale.assess_matrix_scale(self.adata.X)['verdict'] if assess_scale else None,
             'suggested_batch_key': suggested,
             'cell_subset': subset_name,
             'default_key': f'fastmnn_{subset_name}' if subset_name else 'fastmnn',
