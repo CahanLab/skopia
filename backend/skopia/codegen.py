@@ -396,6 +396,17 @@ def _selection_arg(step: Step) -> str:
     return f", active_cell_indices=SELECTIONS[{_lit(f'step_{step.index}')}]"
 
 
+def _merge_tree_text(tree: Any) -> str:
+    """A fastMNN merge tree as nested sums: ((s4 + s5) + s3) + (s2 + s1).
+    The left side of each sum is the reference."""
+    def text(node: Any, top: bool) -> str:
+        if not isinstance(node, (list, tuple)):
+            return str(node)
+        inner = ' + '.join(text(child, False) for child in node)
+        return inner if top else f'({inner})'
+    return text(tree, True)
+
+
 def _two_phase_on_selection(method: str):
     """A prepare_* method taking ``active_cell_indices``, given the step's own."""
     def build(step: Step) -> list[str]:
@@ -730,6 +741,28 @@ REGISTRY: dict[str, ActionSpec] = {
             + f", cells with stability ≥ {p.get('threshold')} kept → {_n(r.get('n_tight_clusters'))} tight clusters holding "
             f"{_n(r.get('n_assigned'))} of {_n(r.get('n_cells'))} cells in `.obs['{r.get('key_added')}']` "
             f"(stability in `.obs['{r.get('score_column')}']`)."
+        ),
+    ),
+
+    'fastmnn': ActionSpec(
+        label='fastMNN integration', fidelity=SKOPIA, imports=SKOPIA_API,
+        code=_two_phase_on_selection('prepare_fastmnn'), replays_selection=True,
+        summary=lambda p, r: (
+            f"fastMNN integration of {_n(r.get('n_batches'))} batches of `.obs['{p.get('batch_key')}']`"
+            + (f", merged within each `.obs['{p['group_key']}']` first" if p.get('group_key') else '')
+            + f": {_n(p.get('d'))} components of a multi-batch PCA on {_n(r.get('n_genes_used'))} genes"
+            + (f" ({r['gene_subset_type']})" if r.get('gene_subset_type') else '')
+            + (', cosine-normalized' if p.get('cos_norm', True) else '')
+            + f", k = {_n(p.get('k'))}"
+            + (', merge order chosen by the number of mutual nearest neighbors'
+               if p.get('auto_merge') else '')
+            + (f", merged as {_merge_tree_text(r['merge_tree'])}" if r.get('merge_tree') else '')
+            + f". Corrected coordinates of {_n(r.get('n_cells'))} cells in `.obsm['{r.get('embedding_name')}']`; "
+            "the expression matrix is unchanged."
+            + (f" The largest share of a batch's variance removed in one merge was "
+               f"{r['max_lost_var']:.1%}." if isinstance(r.get('max_lost_var'), (int, float)) else '')
+            + (f" {_n(r['n_skipped'])} merges were skipped as having no consistent batch difference."
+               if r.get('n_skipped') else '')
         ),
     ),
 
