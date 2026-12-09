@@ -252,6 +252,7 @@ def _code_pca(step: Step) -> list[str] | Emission:
 def _code_highly_variable_genes(step: Step) -> list[str] | Emission:
     p = step.params
     subset = p.get('gene_subset')
+    exclude = [str(c) for c in p.get('exclude_columns') or []]
     if p.get('split_by') or (subset is not None and not isinstance(subset, str)):
         # A split run writes skopia's per-group, union and intersection
         # columns, and scanpy refuses its arguments (the old export passed
@@ -259,14 +260,17 @@ def _code_highly_variable_genes(step: Step) -> list[str] | Emission:
         # expression or a list is skopia's resolution. The adaptor call is
         # the honest line for both.
         return Emission([_xcall('run_highly_variable_genes', p)], SKOPIA)
-    if subset is None:
+    if subset is None and not exclude:
         return [_call('sc.pp.highly_variable_genes', p)]
-    # skopia runs scanpy on the subset's genes alone (they alone compete for
+    # skopia runs scanpy on the candidate genes alone (they alone compete for
     # n_top_genes and fill the dispersion bins) and writes every other gene
-    # as not variable, with statistics of 0.
-    args = {k: v for k, v in p.items() if k not in ('gene_subset', 'subset')}
-    lines = [
-        f"_mask = {ADATA}.var[{_lit(subset)}].astype(bool).values",
+    # as not variable, with statistics of 0. The candidates are the gene
+    # subset, less the genes of the excluded columns.
+    args = {k: v for k, v in p.items() if k not in ('gene_subset', 'exclude_columns', 'subset')}
+    terms = [f"{ADATA}.var[{_lit(subset)}].astype(bool).values"] if subset is not None else []
+    terms += [f"~{ADATA}.var[{_lit(c)}].astype(bool).values" for c in exclude]
+    lines = [f"_mask = {' & '.join(terms)}"]
+    lines += [
         f'_sub = {ADATA}[:, _mask].copy()',
         _call('sc.pp.highly_variable_genes', args, target='_sub'),
         "for _col, _fill in (('highly_variable', False), ('means', 0.0), "
@@ -288,6 +292,14 @@ def _gene_subset_label(subset: Any) -> str:
     return f'a list of {_n(len(subset or []))} genes'
 
 
+def _hvg_exclusion_text(p: dict, r: dict) -> str:
+    cols = p.get('exclude_columns') or []
+    if not cols:
+        return ''
+    return (f" The {_n(r.get('n_genes_excluded'))} genes in "
+            f"{' or '.join(f'`{c}`' for c in cols)} were left out of the candidates.")
+
+
 def _summary_highly_variable_genes(p: dict, r: dict) -> str:
     if p.get('split_by'):
         return _summary_hvg_split(p, r)
@@ -297,7 +309,7 @@ def _summary_highly_variable_genes(p: dict, r: dict) -> str:
         scope = (f"among the {_n(r.get('n_genes_considered'))} genes in "
                  f"{_gene_subset_label(p['gene_subset'])}")
     return (f"Selected {_n(r.get('n_highly_variable'))} highly variable genes "
-            f"{scope} (flavor {p.get('flavor', 'seurat')}).")
+            f"{scope} (flavor {p.get('flavor', 'seurat')}).{_hvg_exclusion_text(p, r)}")
 
 
 def _summary_hvg_split(p: dict, r: dict) -> str:
@@ -312,7 +324,7 @@ def _summary_hvg_split(p: dict, r: dict) -> str:
             f"{_n(r.get('n_intersection'))} in every group.")
     if skipped:
         text += f" {_n(len(skipped))} group{'' if len(skipped) == 1 else 's'} skipped as too small."
-    return text
+    return text + _hvg_exclusion_text(p, r)
 
 
 def _code_exclude_genes(step: Step) -> list[str]:
@@ -394,6 +406,29 @@ def _selection_arg(step: Step) -> str:
     if not step.selection:
         return ''
     return f", active_cell_indices=SELECTIONS[{_lit(f'step_{step.index}')}]"
+
+
+def _summary_cell_cycle(p: dict, r: dict) -> str:
+    if p.get('s_column'):
+        lists = f"the genes in `.var['{p['s_column']}']` and `.var['{p.get('g2m_column')}']`"
+    else:
+        lists = (f"the {r.get('species') or p.get('species') or ''} S and G2/M gene lists "
+                 "of Tirosh et al. 2016").replace('  ', ' ')
+    text = (f"Scored {_n(r.get('n_cells'))} cells for S and G2/M with {lists} "
+            f"({_n(r.get('n_s'))} and {_n(r.get('n_g2m'))} genes detected). ")
+    if p.get('find_genes', True):
+        groups = []
+        if p.get('auto_groups', True):
+            groups.append('groups of similar cells')
+        groups += [f"`.obs['{c}']`" for c in p.get('group_columns') or []]
+        text += (f"Flagged {_n(r.get('n_related'))} cell-cycle-related genes in "
+                 f"`.var['{r.get('var_column')}']`: the {_n(r.get('n_listed'))} listed and "
+                 f"{_n(r.get('n_found'))} whose correlation with a score, taken within "
+                 f"{' and '.join(groups)}, is above {p.get('min_r')}. ")
+    else:
+        text += (f"Flagged the {_n(r.get('n_listed'))} listed genes in "
+                 f"`.var['{r.get('var_column')}']`. ")
+    return text + "No value was regressed out and no gene was removed."
 
 
 def _merge_tree_text(tree: Any) -> str:
@@ -742,6 +777,12 @@ REGISTRY: dict[str, ActionSpec] = {
             f"{_n(r.get('n_assigned'))} of {_n(r.get('n_cells'))} cells in `.obs['{r.get('key_added')}']` "
             f"(stability in `.obs['{r.get('score_column')}']`)."
         ),
+    ),
+
+    'cell_cycle': ActionSpec(
+        label='Cell cycle', fidelity=SKOPIA, imports=SKOPIA_API,
+        code=_two_phase_on_selection('prepare_cell_cycle'), replays_selection=True,
+        summary=_summary_cell_cycle,
     ),
 
     'fastmnn': ActionSpec(
