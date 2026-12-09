@@ -1029,6 +1029,7 @@ interface AppState {
   isCnvModalOpen: boolean
   isMetacellsModalOpen: boolean
   isFastMnnModalOpen: boolean
+  isCellCycleModalOpen: boolean
   isPseudotimeModalOpen: boolean
   isMultiContourModalOpen: boolean
   isTerritoryPanelOpen: boolean
@@ -1333,6 +1334,7 @@ interface AppState {
   setCnvModalOpen: (open: boolean) => void
   setMetacellsModalOpen: (open: boolean) => void
   setFastMnnModalOpen: (open: boolean) => void
+  setCellCycleModalOpen: (open: boolean) => void
   setPseudotimeModalOpen: (open: boolean) => void
   setMultiContourModalOpen: (open: boolean) => void
   setDefineSectionsOpen: (open: boolean) => void
@@ -1674,6 +1676,7 @@ export const useStore = create<AppState>((set, get) => {
     isCnvModalOpen: false,
     isMetacellsModalOpen: false,
     isFastMnnModalOpen: false,
+    isCellCycleModalOpen: false,
     isPseudotimeModalOpen: false,
     isMultiContourModalOpen: false,
     isDefineSectionsOpen: false,
@@ -2907,6 +2910,7 @@ export const useStore = create<AppState>((set, get) => {
     setCnvModalOpen: (open) => set({ isCnvModalOpen: open }),  // global
     setMetacellsModalOpen: (open) => set({ isMetacellsModalOpen: open }),  // global
     setFastMnnModalOpen: (open) => set({ isFastMnnModalOpen: open }),  // global
+    setCellCycleModalOpen: (open) => set({ isCellCycleModalOpen: open }),  // global
     setPseudotimeModalOpen: (open) => set({ isPseudotimeModalOpen: open }),  // global
     setMultiContourModalOpen: (open) => set({ isMultiContourModalOpen: open }),  // global
     setDefineSectionsOpen: (open) => set({ isDefineSectionsOpen: open }),  // global

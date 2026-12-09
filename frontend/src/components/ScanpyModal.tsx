@@ -12,6 +12,7 @@ import { FilterGenesQcPanel, FilterGenesDistributions } from './FilterGenesQcPan
 import { HvgPreviewPanel } from './HvgPreviewPanel'
 import { hvgPreviewBody, type HvgPreview } from '../lib/hvgPreview'
 import { geneColumnsAfterRefresh, resolveGeneSubset } from '../lib/geneSubset'
+import { CELL_CYCLE_VAR, excludeColumnsAfterRefresh } from '../lib/cellCycle'
 import { percentOfCells } from '../lib/percentOfCells'
 import { DEFAULT_EXCLUDE_GENE_PATTERNS, excludeGenePatternsFor } from '../lib/excludeGenes'
 import { EMPTY_SELECTION, excludeGenesBody, type GeneTypeSelection } from '../lib/geneTypes'
@@ -165,7 +166,7 @@ function VarianceChart({ data, width = 300, height = 150 }: { data: VarianceData
 interface ParamDef {
   name: string
   label: string
-  type: 'number' | 'text' | 'select' | 'gene_subset' | 'textarea' | 'pc_source_select' | 'layer_select' | 'graph_select' | 'obs_column_select' | 'var_bool_multiselect' | 'percent_of_cells'
+  type: 'number' | 'text' | 'select' | 'gene_subset' | 'textarea' | 'pc_source_select' | 'layer_select' | 'graph_select' | 'obs_column_select' | 'var_bool_multiselect' | 'percent_of_cells' | 'gene_exclude'
   default: string | number | null
   description: string
   options?: string[]
@@ -268,6 +269,13 @@ const SCANPY_FUNCTIONS: Record<string, CategoryDef> = {
         prerequisites: [],
         params: [],
       },
+      cell_cycle: {
+        label: 'Cell cycle',
+        description: 'Score every cell for S and G2/M phase and flag the genes that follow the scores, so that the division program does not shape feature selection. Dividing cells of any type share a large gene program; left among the highly variable genes it pulls the S and G2/M cells of a type together, and in an integration it decides which cells are paired across batches. The step writes the scores and a phase to .obs and a cell_cycle_related flag to .var. Nothing is regressed out and no gene is removed: Highly Variable Genes then leaves the flagged genes out, and PCA and fastMNN follow through the HVG column. Run it after Log1p and before Highly Variable Genes.',
+        prerequisites: [],
+        custom: true,
+        params: [],
+      },
       highly_variable_genes: {
         label: 'Highly Variable Genes',
         description: 'Identify highly variable genes for downstream analysis',
@@ -279,6 +287,7 @@ const SCANPY_FUNCTIONS: Record<string, CategoryDef> = {
           { name: 'min_disp', label: 'Min dispersion', type: 'number', default: 0.5, description: 'Minimum normalized dispersion' },
           { name: 'flavor', label: 'Method', type: 'select', default: 'cell_ranger', options: ['seurat', 'cell_ranger', 'seurat_v3'], description: 'HVG selection method' },
           { name: 'gene_subset', label: 'Gene Subset', type: 'gene_subset', default: null, description: 'Detect HVGs only among genes where these .var columns are True, such as the column Exclude Genes → Mark writes. Only these genes compete for Top N and fill the dispersion bins; every other gene is written as not variable. Leave empty for every gene.' },
+          { name: 'exclude_columns', label: 'Leave out genes in', type: 'gene_exclude', default: null, description: 'Genes where any of these .var columns is True cannot be selected: they do not compete for Top N and do not fill the dispersion bins. They stay in the dataset. The cell_cycle_related column that Preprocess → Cell cycle writes is left out by default once it exists; click it to let those genes be selected.' },
           { name: 'split_by', label: 'Detect within groups of', type: 'obs_column_select', default: '', description: 'Optional categorical .obs column (sample, section, donor). When set, HVGs are detected inside each group separately and written to highly_variable__<group> — pooled detection scores genes that differ between samples as readily as genes that vary within them, so a batch effect reads as biology. The pooled highly_variable column is left untouched.' },
           { name: 'add_union', label: 'Add union column', type: 'select', default: 'false', options: ['true', 'false'], description: 'Also write highly_variable__union — variable in any group.', visibleWhen: { param: 'split_by', value: '*' } },
           { name: 'add_intersection', label: 'Add intersection column', type: 'select', default: 'false', options: ['true', 'false'], description: 'Also write highly_variable__intersection — variable in every group. The conservative choice for multi-sample work.', visibleWhen: { param: 'split_by', value: '*' } },
@@ -924,7 +933,7 @@ interface BooleanColumn {
 }
 
 export default function ScanpyModal() {
-  const { isScanpyModalOpen, setScanpyModalOpen, setMultiContourModalOpen, setDefineSectionsOpen, setLigRecModalOpen, setNeighborhoodModalOpen, setTerritoryPanelOpen, setAssignTerritoriesOpen, setGeneNmfModalOpen, setMetaProgramsModalOpen, setEnrichmentSource, setLocalizeModalOpen, setMergeSpotsModalOpen, setDownsampleModalOpen, setStemFinderModalOpen, setCnvModalOpen, setMetacellsModalOpen, setFastMnnModalOpen, setPseudotimeModalOpen, setEmbeddingDims, schema, setSchema, scanpyActionHistory, addScanpyAction, activeCellMask, activeSubsetName, setActiveSubsetName, resetActiveCells, refreshObsSummaries, setColorBy, setEmbedding, setSelectedEmbedding, selectedGenes, setExpressionData, setBivariateData, clearSelection } = useStore()
+  const { isScanpyModalOpen, setScanpyModalOpen, setMultiContourModalOpen, setDefineSectionsOpen, setLigRecModalOpen, setNeighborhoodModalOpen, setTerritoryPanelOpen, setAssignTerritoriesOpen, setGeneNmfModalOpen, setMetaProgramsModalOpen, setEnrichmentSource, setLocalizeModalOpen, setMergeSpotsModalOpen, setDownsampleModalOpen, setStemFinderModalOpen, setCnvModalOpen, setMetacellsModalOpen, setFastMnnModalOpen, setCellCycleModalOpen, setPseudotimeModalOpen, setEmbeddingDims, schema, setSchema, scanpyActionHistory, addScanpyAction, activeCellMask, activeSubsetName, setActiveSubsetName, resetActiveCells, refreshObsSummaries, setColorBy, setEmbedding, setSelectedEmbedding, selectedGenes, setExpressionData, setBivariateData, clearSelection } = useStore()
   const activeTaskId = useStore((state) => state.activeTaskId)
   const setActiveTaskId = useStore((state) => state.setActiveTaskId)
   const setComparisonGroup1 = useStore((state) => state.setComparisonGroup1)
@@ -958,6 +967,8 @@ export default function ScanpyModal() {
   const [booleanColumns, setBooleanColumns] = useState<BooleanColumn[]>([])
   const [selectedGeneColumns, setSelectedGeneColumns] = useState<string[]>([])
   const [geneSubsetOperation, setGeneSubsetOperation] = useState<'intersection' | 'union'>('intersection')
+  // Highly Variable Genes: boolean .var columns whose genes may not be selected.
+  const [excludeColumns, setExcludeColumns] = useState<string[]>([])
 
   // Compare cells state
   const [compareColumn, setCompareColumn] = useState<string | null>(null)
@@ -1155,9 +1166,10 @@ export default function ScanpyModal() {
       paramValues,
       activeCellMask ? indicesFromMask(activeCellMask) : null,
       resolveGeneSubset({ columns: selectedGeneColumns, geneSets: [], operation: geneSubsetOperation }),
+      excludeColumns,
     )
     return body ? JSON.stringify(body) : null
-  }, [selectedFunction, paramValues, activeCellMask, selectedGeneColumns, geneSubsetOperation])
+  }, [selectedFunction, paramValues, activeCellMask, selectedGeneColumns, geneSubsetOperation, excludeColumns])
   useEffect(() => {
     if (!hvgPreviewKey) { setHvgPreview(null); setHvgPreviewError(null); setHvgPreviewLoading(false); return }
     const ctrl = new AbortController()
@@ -1433,6 +1445,24 @@ export default function ScanpyModal() {
     setSelectedGeneColumns(prev => geneColumnsAfterRefresh(prev, available, defaultColumn, touched))
   }, [selectedFunction, functionDef, booleanColumns])
 
+  // The excluded columns follow the same rule: a function change starts over
+  // (the cell-cycle flag left out when it exists), a re-read keeps the picks.
+  const excludeFunction = useRef<string | null>(null)
+  const excludeTouched = useRef(false)
+  useEffect(() => {
+    if (excludeFunction.current !== selectedFunction) {
+      excludeFunction.current = selectedFunction
+      excludeTouched.current = false
+    }
+    const offered = functionDef?.params.some(p => p.type === 'gene_exclude') ?? false
+    const available = offered ? booleanColumns.map(c => c.name) : []
+    const touched = excludeTouched.current
+    setExcludeColumns(prev => {
+      const next = excludeColumnsAfterRefresh(prev, available, touched)
+      return next.length === prev.length && next.every((c, i) => c === prev[i]) ? prev : next
+    })
+  }, [selectedFunction, functionDef, booleanColumns])
+
   // Handle category change
   const handleCategoryChange = useCallback((category: CategoryKey) => {
     setSelectedCategory(category)
@@ -1674,6 +1704,12 @@ export default function ScanpyModal() {
         requestParams['gene_subset'] = resolveGeneSubset({
           columns: selectedGeneColumns, geneSets: [], operation: geneSubsetOperation,
         })
+      }
+
+      // The excluded columns are their own state (pills), not a form value.
+      if (functionDef.params.some(p => p.type === 'gene_exclude')) {
+        if (excludeColumns.length > 0) requestParams['exclude_columns'] = excludeColumns
+        else delete requestParams['exclude_columns']
       }
 
       // Handle exclude_genes: names, patterns and the ticked gene types
@@ -2021,7 +2057,7 @@ export default function ScanpyModal() {
       setActiveTaskId(null)
       setTaskProgress(null)
     }
-  }, [functionDef, isRunning, prereqStatus, selectedFunction, paramValues, geneTypeSelection, selectedGeneColumns, geneSubsetOperation, addScanpyAction, refreshSchema, activeCellMask, activeSubsetName, subsetDraft, setActiveSubsetName, resetActiveCells, clearSelection, setExpressionData, setBivariateData, refreshObsSummaries, setColorBy, setEmbedding, setSelectedEmbedding, setEmbeddingDims, selectedGenes, setActiveTaskId])
+  }, [functionDef, isRunning, prereqStatus, selectedFunction, paramValues, geneTypeSelection, selectedGeneColumns, geneSubsetOperation, excludeColumns, addScanpyAction, refreshSchema, activeCellMask, activeSubsetName, subsetDraft, setActiveSubsetName, resetActiveCells, clearSelection, setExpressionData, setBivariateData, refreshObsSummaries, setColorBy, setEmbedding, setSelectedEmbedding, setEmbeddingDims, selectedGenes, setActiveTaskId])
 
   const handleCancel = useCallback(async () => {
     if (activeTaskId) {
@@ -2958,6 +2994,48 @@ export default function ScanpyModal() {
                       </div>
                     )}
                   </div>
+                ) : param.type === 'gene_exclude' ? (
+                  <div style={{ marginBottom: '12px' }} data-testid="hvg-exclude">
+                    <label style={styles.paramLabel}>{param.label}</label>
+                    <div style={styles.paramDescription}>{param.description}</div>
+                    {booleanColumns.length === 0 ? (
+                      <div style={{ fontSize: '11px', color: '#888', marginTop: '8px' }}>
+                        No boolean .var columns yet. Preprocess → Cell cycle writes {CELL_CYCLE_VAR}.
+                      </div>
+                    ) : (
+                      <div style={{ marginTop: '8px' }}>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                          {booleanColumns.map((col) => {
+                            const isSel = excludeColumns.includes(col.name)
+                            return (
+                              <button
+                                key={col.name}
+                                onClick={() => {
+                                  excludeTouched.current = true
+                                  setExcludeColumns(prev => prev.includes(col.name)
+                                    ? prev.filter(c => c !== col.name) : [...prev, col.name])
+                                }}
+                                style={{
+                                  padding: '4px 10px', fontSize: '11px',
+                                  backgroundColor: isSel ? '#e9a23b' : '#1a1a2e',
+                                  color: isSel ? '#000' : '#aaa',
+                                  border: `1px solid ${isSel ? '#e9a23b' : '#333'}`,
+                                  borderRadius: '12px', cursor: 'pointer',
+                                }}
+                              >
+                                {col.name} <span style={{ opacity: 0.7 }}>({col.n_true})</span>
+                              </button>
+                            )
+                          })}
+                        </div>
+                        {excludeColumns.length > 0 && (
+                          <div style={{ fontSize: '11px', color: '#e9a23b', marginTop: '8px' }}>
+                            Leaving out genes where {excludeColumns.join(' OR ')} = True
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 ) : (
                   <>
                     <div style={styles.paramRow}>
@@ -3283,6 +3361,13 @@ export default function ScanpyModal() {
               onClick={() => { setStemFinderModalOpen(true); setScanpyModalOpen(false) }}
             >
               Open Differentiation tool…
+            </button>
+          ) : selectedFunction === 'cell_cycle' ? (
+            <button
+              style={styles.runButton}
+              onClick={() => { setCellCycleModalOpen(true); setScanpyModalOpen(false) }}
+            >
+              Open Cell cycle tool…
             </button>
           ) : selectedFunction === 'fastmnn' ? (
             <button

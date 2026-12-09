@@ -27,6 +27,7 @@ import LocalizeModal from './components/LocalizeModal'
 import MergeSpotsModal from './components/MergeSpotsModal'
 import MetacellsModal from './components/MetacellsModal'
 import FastMnnModal from './components/FastMnnModal'
+import CellCycleModal from './components/CellCycleModal'
 import DownsampleModal from './components/DownsampleModal'
 import StemFinderModal from './components/StemFinderModal'
 import CnvModal from './components/CnvModal'
@@ -2331,6 +2332,7 @@ export default function App() {
       <MergeSpotsModal />
       <MetacellsModal />
       <FastMnnModal />
+      <CellCycleModal />
       <DownsampleModal />
       <StemFinderModal />
       <CnvModal />

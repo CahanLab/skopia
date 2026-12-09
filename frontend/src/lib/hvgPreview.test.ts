@@ -2,6 +2,12 @@ import { describe, it, expect } from 'vitest'
 import { hvgPreviewBody, linearTicks, log10Ticks, hvgPreviewSummary, hvgErrorMessage } from './hvgPreview'
 
 describe('hvgPreviewBody', () => {
+  it('sends the excluded columns only when there are some', () => {
+    const params = { n_top_genes: 2000, flavor: 'seurat' }
+    expect(hvgPreviewBody(params, null, null, ['cell_cycle_related'])?.exclude_columns).toEqual(['cell_cycle_related'])
+    expect('exclude_columns' in (hvgPreviewBody(params, null, null, []) ?? {})).toBe(false)
+    expect('exclude_columns' in (hvgPreviewBody(params, null) ?? {})).toBe(false)
+  })
   it('sends the settings the run would use', () => {
     expect(hvgPreviewBody({ n_top_genes: 2000, min_mean: 0.0125, max_mean: 6, min_disp: 0.5, flavor: 'cell_ranger', split_by: '' }, null))
       .toEqual({ n_top_genes: 2000, min_mean: 0.0125, max_mean: 6, min_disp: 0.5, flavor: 'cell_ranger' })
