@@ -3848,6 +3848,82 @@ def tight_cluster_results(dataset: str | None = Query(None)):
     return {"results": get_adaptor(dataset).tight_cluster_results()}
 
 
+class FastMnnPlanRequest(BaseModel):
+    batch_key: str | None = None
+    group_key: str | None = None
+    merge_order: list[str] | None = None
+    group_order: list[str] | None = None
+    auto_merge: bool = False
+    assess_scale: bool = True
+    k: int = 20
+    active_cell_indices: list[int] | None = None
+    cell_subset: str | None = None
+
+
+@router.post("/fastmnn/plan")
+def fastmnn_plan(request: FastMnnPlanRequest, dataset: str | None = Query(None)):
+    """What the fastMNN tool offers for this dataset and, for a batch column,
+    the batches a run would merge (a POST: it takes the cell mask)."""
+    adaptor = get_adaptor(dataset)
+    try:
+        return adaptor.fastmnn_plan(**request.model_dump())
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+class FastMnnRequest(BaseModel):
+    """Integrate batches with fastMNN; the corrected PCs go to obsm['X_<key_added>']."""
+    batch_key: str
+    merge_order: list[str] | None = None      # batch labels; under group_key, the order inside each group
+    group_key: str | None = None              # a coarser column (stage): its batches merge first
+    group_order: list[str] | None = None
+    auto_merge: bool = False
+    k: int = 20
+    prop_k: float | None = None
+    d: int = 50
+    ndist: float = 3.0
+    cos_norm: bool = True
+    min_batch_skip: float = 0.0
+    gene_subset: str | list[str] | GeneSubsetSpec | None = None
+    use_all_genes: bool = False
+    layer: str | None = None
+    key_added: str = 'fastmnn'
+    seed: int = 0
+    #: The exact nested order, as a run's record stores it; wins over the orders above.
+    merge_tree: list[Any] | None = None
+    active_cell_indices: list[int] | None = None
+    #: A named cell subset: the embedding goes to X_fastmnn_<name>, NaN outside.
+    cell_subset: str | None = None
+
+
+@router.post("/fastmnn", status_code=202)
+def run_fastmnn(request: FastMnnRequest, dataset: str | None = Query(None)):
+    """fastMNN integration (background task; one progress step per merge)."""
+    adaptor = get_adaptor(dataset)
+    try:
+        kwargs = request.model_dump()
+        kwargs['gene_subset'] = _gene_subset_arg(request.gene_subset)
+        compute_fn, apply_fn = adaptor.prepare_fastmnn(**kwargs)
+        task_id = task_manager.submit(compute_fn, apply_fn)
+        return {"task_id": task_id, "status": "running"}
+    except HTTPException:
+        raise
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/fastmnn/results")
+def fastmnn_results(dataset: str | None = Query(None)):
+    """Stored fastMNN runs (parameters, batches, the merge table)."""
+    return {"results": get_adaptor(dataset).fastmnn_results()}
+
+
 class DiffmapRequest(BaseModel):
     n_comps: int = 15
     graph_key: str | None = None

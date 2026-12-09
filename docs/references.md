@@ -298,6 +298,23 @@ method's idea but changes part of it; the entry says which part.
   Reimplemented: the preranked running-sum test with a gene-permutation null
   split by sign. Used for: GSEA ([Enrichment](guide/genes/enrichment.md)).
   The same paper introduced MSigDB ([Gene set collections](#gene-set-collections)).
+- <a id="haghverdi2018"></a>Haghverdi L, Lun ATL, Morgan MD, Marioni JC. 2018.
+  Batch effects in single-cell RNA-sequencing data are corrected by matching
+  mutual nearest neighbors. *Nat Biotechnol* 36:421-427.
+  <https://doi.org/10.1038/nbt.4091><br>
+  Mutual nearest neighbors as anchors for batch correction. Reimplemented,
+  in the fastMNN form of [Lun 2018](#lun2018). Used for:
+  [Integrate batches](guide/analyze/integration.md).
+- <a id="lun2018"></a>Lun ATL. 2018. Further MNN algorithm development.
+  <https://marionilab.github.io/FurtherMNN2018/theory/description.html>; the
+  batchelor package, Bioconductor, <https://doi.org/10.18129/B9.bioc.batchelor><br>
+  fastMNN. Reimplemented from the batchelor source (version 1.29.1): cosine
+  normalization, a PCA that weights batches equally, and merges along a tree
+  with the variance lost per batch. The port uses ARPACK for the PCA, an exact
+  neighbor search only, and leaves out `restrict`, `weights`, `correct.all`
+  and the reconstructed expression; it is tested against a transcription of
+  the R function and has not been compared with a run of the R package. Used
+  for: [Integrate batches](guide/analyze/integration.md).
 - <a id="pons2006"></a>Pons P, Latapy M. 2006. Computing communities in large
   networks using random walks. *J Graph Algorithms Appl* 10:191-218.
   <https://doi.org/10.7155/jgaa.00124><br>
@@ -341,6 +358,13 @@ method's idea but changes part of it; the entry says which part.
 Works that informed a default or a design choice without being a method
 Skopia runs.
 
+- <a id="amezquita2020"></a>Amezquita RA, Lun ATL, Becht E, et al. 2020.
+  Orchestrating single-cell analysis with Bioconductor. *Nat Methods*
+  17:137-145. <https://doi.org/10.1038/s41592-019-0654-x><br>
+  The paper behind the OSCA book
+  (<https://bioconductor.org/books/release/OSCA/>), whose integration chapter
+  describes fastMNN, its merge order and the variance lost for users. Cited
+  in: [Integrate batches](guide/analyze/integration.md).
 - <a id="baran2019"></a>Baran Y, Bercovich A, Sebe-Pedros A, et al. 2019.
   MetaCell: analysis of single-cell RNA-seq data using K-nn graph partitions.
   *Genome Biol* 20:206. <https://doi.org/10.1186/s13059-019-1812-2><br>
@@ -382,6 +406,15 @@ Skopia runs.
   <https://doi.org/10.1038/s41587-023-01716-9><br>
   Cited as an alternative metacell method in
   [Metacells](guide/analyze/metacells.md).
+- <a id="pijuansala2019"></a>Pijuan-Sala B, Griffiths JA, Guibentif C, et al.
+  2019. A single-cell molecular map of mouse gastrulation and early
+  organogenesis. *Nature* 566:490-495.
+  <https://doi.org/10.1038/s41586-019-0933-9><br>
+  The merge order for a developmental time course that *Group by group*
+  builds: the samples of a stage first, largest first, then the stages in
+  order (theirs ran from the latest to the earliest), read from the atlas's
+  published analysis code. Cited in:
+  [Integrate batches](guide/analyze/integration.md).
 - <a id="rousseeuw1987"></a>Rousseeuw PJ. 1987. Silhouettes: a graphical aid
   to the interpretation and validation of cluster analysis. *J Comput Appl
   Math* 20:53-65. <https://doi.org/10.1016/0377-0427(87)90125-7><br>
@@ -565,6 +598,13 @@ MSigDB itself was introduced in [Subramanian et al. 2005](#subramanian2005).
   Used for: [Cell typing (PySingleCellNet)](guide/analyze/cell-typing.md).
 
 ## Data used in these docs
+
+- <a id="kelly2020"></a>Kelly NH, Huynh NPT, Guilak F. 2020. Single cell
+  RNA-sequencing reveals cellular heterogeneity and trajectories of lineage
+  specification during murine embryonic limb development. *Matrix Biol*
+  89:1-10. <https://doi.org/10.1016/j.matbio.2019.12.004><br>
+  The four mouse hindlimb samples (E11.5 to E18.5, GEO GSE142425) behind the
+  measurement in [Integrate batches](guide/analyze/integration.md).
 
 - <a id="lohoff2022"></a>Lohoff T, Ghazanfar S, Missarova A, et al. 2022.
   Integration of spatial and single-cell transcriptomic data elucidates mouse

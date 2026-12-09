@@ -5,7 +5,7 @@ import TaskProgress from './TaskProgress'
 import { appendDataset, pollTask, cancelTask, runDiffExp, fetchGeneMask, usePcaLoadings, fetchPcaSubsets, createPcaSubset, deletePcaSubset, createCellSubset, refreshCellSubsets } from '../hooks/useData'
 import { SUBSET_SCOPED_OPS, scopedOutput, suggestSubsetName, isUsableSubsetName, sanitizeSubsetName, indicesFromMask, subsetGraphKey, subsetPcaKey } from '../lib/cellSubsets'
 import { tightClustersMessage, type TightClustersResult } from '../lib/tightClusters'
-import { pcSourceOptions } from '../lib/pcaSubsets'
+import { defaultPcSource, integrationsInScope, pcSourceOptions } from '../lib/pcaSubsets'
 import { defaultGraphKey } from '../lib/graphChoice'
 import { FilterCellsQcPanel, FilterCellsDistributions } from './FilterCellsQcPanel'
 import { FilterGenesQcPanel, FilterGenesDistributions } from './FilterGenesQcPanel'
@@ -321,12 +321,19 @@ const SCANPY_FUNCTIONS: Record<string, CategoryDef> = {
         params: [],
         custom: true,
       },
+      fastmnn: {
+        label: 'Integrate batches (fastMNN)',
+        description: 'Correct batch differences between the samples of one dataset, for example the files joined by File → Combine or the stages of a developmental time course. Cells that are each other\'s nearest neighbors across batches anchor the correction, and each batch is moved onto the others in a shared PCA space (fastMNN, from Bioconductor\'s batchelor). You pick the column naming each cell\'s batch and the order the batches are merged in. Writes a new embedding, X_fastmnn, scoped to the cell mask; the expression matrix is not changed. Run Neighbors on it afterwards. Needs log-normalized expression; highly variable genes help.',
+        prerequisites: [],
+        custom: true,
+        params: [],
+      },
       neighbors: {
         label: 'Neighbors',
         description: 'Compute neighborhood graph',
         prerequisites: ['pca'],
         params: [
-          { name: 'use_rep', label: 'PC source', type: 'pc_source_select', default: 'X_pca', description: 'Which PC embedding to use. Create derived subsets via PCA Loadings.' },
+          { name: 'use_rep', label: 'PC source', type: 'pc_source_select', default: 'X_pca', description: 'Which PC embedding to use: the PCA, a PC subset made in PCA Loadings, or an integrated embedding from Integrate batches (which is preselected when there is one).' },
           { name: 'n_neighbors', label: 'Neighbors', type: 'number', default: 15, description: 'Number of neighbors' },
           { name: 'n_pcs', label: 'PCs to use', type: 'number', default: null, description: 'Number of PCs (null = all)' },
           { name: 'metric', label: 'Metric', type: 'select', default: 'euclidean', options: ['euclidean', 'cosine', 'manhattan'], description: 'Distance metric' },
@@ -917,7 +924,7 @@ interface BooleanColumn {
 }
 
 export default function ScanpyModal() {
-  const { isScanpyModalOpen, setScanpyModalOpen, setMultiContourModalOpen, setDefineSectionsOpen, setLigRecModalOpen, setNeighborhoodModalOpen, setTerritoryPanelOpen, setAssignTerritoriesOpen, setGeneNmfModalOpen, setMetaProgramsModalOpen, setEnrichmentSource, setLocalizeModalOpen, setMergeSpotsModalOpen, setDownsampleModalOpen, setStemFinderModalOpen, setCnvModalOpen, setMetacellsModalOpen, setPseudotimeModalOpen, setEmbeddingDims, schema, setSchema, scanpyActionHistory, addScanpyAction, activeCellMask, activeSubsetName, setActiveSubsetName, resetActiveCells, refreshObsSummaries, setColorBy, setEmbedding, setSelectedEmbedding, selectedGenes, setExpressionData, setBivariateData, clearSelection } = useStore()
+  const { isScanpyModalOpen, setScanpyModalOpen, setMultiContourModalOpen, setDefineSectionsOpen, setLigRecModalOpen, setNeighborhoodModalOpen, setTerritoryPanelOpen, setAssignTerritoriesOpen, setGeneNmfModalOpen, setMetaProgramsModalOpen, setEnrichmentSource, setLocalizeModalOpen, setMergeSpotsModalOpen, setDownsampleModalOpen, setStemFinderModalOpen, setCnvModalOpen, setMetacellsModalOpen, setFastMnnModalOpen, setPseudotimeModalOpen, setEmbeddingDims, schema, setSchema, scanpyActionHistory, addScanpyAction, activeCellMask, activeSubsetName, setActiveSubsetName, resetActiveCells, refreshObsSummaries, setColorBy, setEmbedding, setSelectedEmbedding, selectedGenes, setExpressionData, setBivariateData, clearSelection } = useStore()
   const activeTaskId = useStore((state) => state.activeTaskId)
   const setActiveTaskId = useStore((state) => state.setActiveTaskId)
   const setComparisonGroup1 = useStore((state) => state.setComparisonGroup1)
@@ -1287,10 +1294,24 @@ export default function ScanpyModal() {
   // when it exists and the user has not chosen otherwise.
   const subsetPca = activeCellMask && activeSubsetName && schema?.embeddings.includes(subsetPcaKey(activeSubsetName))
     ? subsetPcaKey(activeSubsetName) : null
+  // An integrated embedding leads when there is one: it was made to build the
+  // graph on, and a graph left on X_pca would be the uncorrected one.
+  const integrations = integrationsInScope(schema?.integrations, pcaSubsetScope)
+  const hasPca = !!schema?.embeddings.includes('X_pca')
+  const preferredRep = defaultPcSource(subsetPca || null, integrations)
+  // What this effect last put in the field, so a newer default (a subset
+  // activated, an integration just run) can replace it but a hand pick cannot
+  // be mistaken for it.
+  const autoRepRef = useRef<string | null>(null)
   useEffect(() => {
-    if (selectedFunction !== 'neighbors' || userChoseRepRef.current || !subsetPca) return
-    setParamValues((prev) => (prev.use_rep === 'X_pca' || prev.use_rep == null ? { ...prev, use_rep: subsetPca } : prev))
-  }, [selectedFunction, subsetPca])
+    if (selectedFunction !== 'neighbors' || userChoseRepRef.current) return
+    setParamValues((prev) => {
+      const untouched = prev.use_rep === 'X_pca' || prev.use_rep == null || prev.use_rep === autoRepRef.current
+      if (!untouched || prev.use_rep === preferredRep) return prev
+      autoRepRef.current = preferredRep
+      return { ...prev, use_rep: preferredRep }
+    })
+  }, [selectedFunction, preferredRep, isScanpyModalOpen])
 
   // Load available neighbor graphs when combine_neighbors is selected.
   useEffect(() => {
@@ -2950,7 +2971,7 @@ export default function ScanpyModal() {
                             handleParamChange(param.name, e.target.value)
                           }}
                         >
-                          {pcSourceOptions(subsetPca || null, pcaSubsetsFromStore).map((o) => (
+                          {pcSourceOptions(subsetPca || null, pcaSubsetsFromStore, integrations, hasPca).map((o) => (
                             <option key={o.value} value={o.value}>{o.label}</option>
                           ))}
                         </select>
@@ -3262,6 +3283,13 @@ export default function ScanpyModal() {
               onClick={() => { setStemFinderModalOpen(true); setScanpyModalOpen(false) }}
             >
               Open Differentiation tool…
+            </button>
+          ) : selectedFunction === 'fastmnn' ? (
+            <button
+              style={styles.runButton}
+              onClick={() => { setFastMnnModalOpen(true); setScanpyModalOpen(false) }}
+            >
+              Open Integration tool…
             </button>
           ) : selectedFunction === 'metacells' ? (
             <button

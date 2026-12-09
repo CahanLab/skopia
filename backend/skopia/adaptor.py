@@ -1034,6 +1034,9 @@ DPT_UNS = 'skopia_dpt'
 #: Tight-cluster runs, keyed by their label column: a JSON string each (h5ad
 #: refuses the nested per-cluster table).
 TIGHT_UNS = 'skopia_tight_clusters'
+#: fastMNN runs, keyed by their .obsm key: a JSON string each (the merge table
+#: is nested).
+FASTMNN_UNS = 'skopia_fastmnn'
 _LINE_DEFAULTS: dict[str, Any] = {
     'dimX': 0, 'dimY': 1, 'smoothedPoints': None, 'drawType': 'pencil',
     'closed': False, 'visible': True, 'strokeColor': '#4ecdc4',
@@ -1390,6 +1393,13 @@ class DataAdaptor:
             "obs_columns": obs_columns,
             "obs_dtypes": obs_dtypes,
             "score_matrices": score_matrices,
+            # Integrated embeddings, for the Neighbors picker: an .obsm key
+            # alone does not say it is a set of corrected PCs.
+            "integrations": [
+                {'key': r['key'], 'n_dims': int(self.adata.obsm[r['key']].shape[1]),
+                 'batch_key': r.get('batch_key'), 'cell_subset': r.get('cell_subset')}
+                for r in self.fastmnn_results()
+            ],
             "filename": self.filepath.name,
         }
 
@@ -5784,7 +5794,7 @@ class DataAdaptor:
                  if v is None or isinstance(v, (str, int, float, bool, np.generic))}
         if step in ('hvg', 'pca', 'graph'):
             derived[step] = {'key': key, 'params': clean}
-        elif step in ('umap', 'leiden', 'diffmap', 'dpt', 'tight'):
+        elif step in ('umap', 'leiden', 'diffmap', 'dpt', 'tight', 'fastmnn'):
             derived.setdefault(step, {})[key] = clean
         elif step == 'pca_subsets':
             derived.setdefault('pca_subsets', {})[key] = dict(extra or {})
@@ -5817,7 +5827,7 @@ class DataAdaptor:
         for step in ('hvg', 'pca', 'graph'):
             if (derived.get(step) or {}).get('key') == key:
                 derived.pop(step)
-        for step in ('umap', 'leiden', 'pca_subsets', 'diffmap', 'dpt', 'tight'):
+        for step in ('umap', 'leiden', 'pca_subsets', 'diffmap', 'dpt', 'tight', 'fastmnn'):
             if isinstance(derived.get(step), dict):
                 derived[step].pop(key, None)
         entry['derived'] = derived
@@ -5926,6 +5936,8 @@ class DataAdaptor:
         # Tight clusters likewise: a dataset run over a graph named like the
         # subset writes tight_<name> too.
         tight = recorded_keys('tight')
+        # Integrated embeddings too: their names are the user's to choose.
+        integrations = recorded_keys('fastmnn')
 
         def own(where: str, key: str) -> bool:
             store = {'obsm': self.adata.obsm, 'obsp': self.adata.obsp}.get(where, self.adata.obs.columns)
@@ -5943,6 +5955,7 @@ class DataAdaptor:
             'diffmap': [k for k in diffmaps if own('obsm', k)],
             'dpt': [c for c in dpts if own('obs', c)],
             'tight': [c for c in tight if own('obs', c)],
+            'fastmnn': [k for k in integrations if own('obsm', k)],
         }
 
     def _subset_summary(
@@ -5956,7 +5969,7 @@ class DataAdaptor:
         origin = entry.get('origin')
         derived = self._subset_derived_keys(name, entry, mask)
         embeddings = (([derived['pca']] if derived['pca'] else []) + derived['pca_subsets']
-                      + derived['umap'] + derived['diffmap'])
+                      + derived['umap'] + derived['diffmap'] + derived['fastmnn'])
         return {
             'name': name,
             'obs_key': SUBSET_OBS_PREFIX + name,
@@ -6148,6 +6161,8 @@ class DataAdaptor:
                 dropped.append(col)
             for col in derived['tight']:
                 dropped.extend(self._drop_tight_clusters(col))
+            for k in derived['fastmnn']:
+                dropped.extend(self._drop_fastmnn(k))
 
             # Shapes and territories drawn on an embedding that is gone have
             # no coordinates left to live in, so they go with it.
@@ -6286,6 +6301,10 @@ class DataAdaptor:
         for prereq in required:
             if prereq == 'pca':
                 keys = ['X_pca'] + ([f'X_pca_{cell_subset}'] if cell_subset else [])
+                # Neighbors reads whichever representation is picked, and an
+                # integrated embedding is one: a dataset integrated without a
+                # plain PCA can still build its graph.
+                keys += self._integration_keys(cell_subset)
                 if not any(k in self.adata.obsm for k in keys):
                     missing.append('pca')
             elif prereq == 'neighbors':
@@ -10587,10 +10606,21 @@ class DataAdaptor:
 
         cell_indices, subset_name = self._resolve_cell_scope(cell_subset, active_cell_indices)
 
-        # Check prerequisites
-        prereq = self.check_prerequisites('neighbors', cell_subset=subset_name)
-        if not prereq['satisfied']:
-            raise ValueError(f"Prerequisites not met: {prereq['missing']}")
+        # Check prerequisites. A named representation that exists (a PC
+        # subset, an integrated embedding) is all the run reads.
+        named_rep = bool(use_rep) and use_rep != 'X_pca' and use_rep in self.adata.obsm
+        if not named_rep:
+            prereq = self.check_prerequisites('neighbors', cell_subset=subset_name)
+            if not prereq['satisfied']:
+                raise ValueError(f"Prerequisites not met: {prereq['missing']}")
+            own_pca = ['X_pca'] + ([f'X_pca_{subset_name}'] if subset_name else [])
+            if not any(key in self.adata.obsm for key in own_pca):
+                # Without this scanpy would compute a PCA of its own, unasked,
+                # and build the graph on the uncorrected cells.
+                integrated = self._integration_keys(subset_name)
+                raise ValueError(
+                    f"This dataset has no PCA. Pick the integrated embedding ({integrated[0]}) "
+                    "as the PC source, or run PCA first.")
 
         kwargs = {
             'n_neighbors': n_neighbors,
@@ -11496,6 +11526,457 @@ class DataAdaptor:
         else:
             self.adata.uns.pop(TIGHT_UNS, None)
         return dropped
+
+    # =========================================================================
+    # fastMNN integration
+    # =========================================================================
+
+    def _fastmnn_store(self) -> dict[str, Any]:
+        store = self.adata.uns.get(FASTMNN_UNS)
+        return dict(store) if isinstance(store, Mapping) else {}
+
+    def fastmnn_results(self) -> list[dict[str, Any]]:
+        """Stored fastMNN runs whose embedding still exists."""
+        out = []
+        for key, raw in self._fastmnn_store().items():
+            if key not in self.adata.obsm:
+                continue
+            try:
+                rec = json.loads(raw) if isinstance(raw, str) else None
+            except ValueError:
+                rec = None
+            if isinstance(rec, dict):
+                out.append({**rec, 'key': str(key)})
+        return out
+
+    def _integration_keys(self, cell_subset: str | None = None) -> list[str]:
+        """Integrated embeddings a run on these cells could read: the
+        dataset's, and the named subset's own."""
+        return [r['key'] for r in self.fastmnn_results()
+                if r.get('cell_subset') in (None, cell_subset)]
+
+    def _drop_fastmnn(self, key: str) -> list[str]:
+        """Remove a fastMNN run: its embedding and its record."""
+        dropped = []
+        if key in self.adata.obsm:
+            del self.adata.obsm[key]
+            dropped.append(key)
+        store = self._fastmnn_store()
+        if store.pop(key, None) is not None:
+            if store:
+                self.adata.uns[FASTMNN_UNS] = store
+            else:
+                self.adata.uns.pop(FASTMNN_UNS, None)
+        return dropped
+
+    @staticmethod
+    def _natural_key(label: str) -> list[Any]:
+        """Sort key that reads the numbers in a label as numbers, so E9.5
+        comes before E10.5 and sample2 before sample10."""
+        parts = re.split(r'(\d+(?:\.\d+)?)', label)
+        return [(0, float(p), '') if i % 2 else (1, 0.0, p.lower()) for i, p in enumerate(parts)]
+
+    def _fastmnn_levels(self, column: str, scope: np.ndarray, what: str) -> tuple[np.ndarray, list[str]]:
+        """Each scope cell's label in a column, and the labels present in the
+        column's own order: its categories, else numbers-aware sorted."""
+        (column,) = self._label_columns([column], what)
+        col = self.adata.obs[column].iloc[scope]
+        n_missing = int(col.isna().sum())
+        if n_missing:
+            raise ValueError(
+                f"{what}: {n_missing:,} of the cells have no value in '{column}'. "
+                "Leave them out with the cell mask, or fill the column in.")
+        labels = col.astype(str).to_numpy().astype(object)
+        present = set(labels.tolist())
+        if isinstance(col.dtype, pd.CategoricalDtype):
+            order = [str(c) for c in col.cat.categories if str(c) in present]
+        else:
+            order = sorted(present, key=self._natural_key)
+        return labels, order
+
+    def _fastmnn_batches(
+        self, batch_key: str, group_key: str | None, scope: np.ndarray,
+    ) -> tuple[np.ndarray, dict[str, int], dict[str, str] | None, list[str] | None]:
+        """The batches of a run: each scope cell's batch, cells per batch in
+        the column's order, and (with a group column) each batch's group and
+        the groups in their column's order."""
+        labels, order = self._fastmnn_levels(batch_key, scope, 'Batch column')
+        counts = pd.Series(labels).value_counts()
+        sizes = {b: int(counts[b]) for b in order}
+        if not group_key:
+            return labels, sizes, None, None
+        if group_key == batch_key:
+            raise ValueError("The group column must differ from the batch column.")
+        group_labels, group_order = self._fastmnn_levels(group_key, scope, 'Group column')
+        pairs = pd.DataFrame({'batch': labels, 'group': group_labels}).drop_duplicates()
+        per_batch = pairs.groupby('batch', sort=False)['group'].agg(list)
+        split = [b for b in order if len(per_batch[b]) > 1]
+        if split:
+            b = split[0]
+            raise ValueError(
+                f"'{b}' has cells in {len(per_batch[b])} groups of '{group_key}' "
+                f"({', '.join(sorted(per_batch[b], key=self._natural_key)[:4])}). "
+                f"Each batch must sit in one group: the batches are merged within a group first, "
+                f"so '{group_key}' has to be the coarser column (a stage holding several samples)."
+                + (f" {len(split) - 1} more batches are split the same way." if len(split) > 1 else ''))
+        group_of = {b: per_batch[b][0] for b in order}
+        return labels, sizes, group_of, [g for g in group_order if g in set(group_of.values())]
+
+    def _fastmnn_gene_subset(
+        self, gene_subset: Any, use_all_genes: bool, subset_name: str | None,
+    ) -> tuple[Any, str | None]:
+        """The gene subset a run uses when none is named: the cell subset's
+        own highly variable genes, else the genes pooled from a per-batch
+        Highly Variable Genes run (``highly_variable__union``: a gene
+        variable in one batch only still counts, and such a run can leave no
+        plain ``highly_variable``), else the dataset's, else every gene."""
+        if use_all_genes:
+            return None, None
+        if gene_subset is not None:
+            return gene_subset, None
+        candidates = ([f'highly_variable__{subset_name}'] if subset_name else []) + [
+            'highly_variable__union', 'highly_variable']
+        for column in candidates:
+            if column in self.adata.var.columns:
+                return column, f'{column} (auto)'
+        return None, None
+
+    def fastmnn_plan(
+        self,
+        batch_key: str | None = None,
+        group_key: str | None = None,
+        merge_order: list[str] | None = None,
+        group_order: list[str] | None = None,
+        auto_merge: bool = False,
+        k: int = 20,
+        active_cell_indices: list[int] | None = None,
+        cell_subset: str | None = None,
+        assess_scale: bool = True,
+    ) -> dict[str, Any]:
+        """What the fastMNN tool should offer for this dataset and, once a
+        batch column is picked, the batches a run would merge and in which
+        order (``merge_tree``; None for an automatic order, which is only
+        known once it has run).
+
+        The batch table and the tree come from the run's own helpers, so the
+        dialog and the run cannot disagree. A column or an order that cannot
+        be used comes back in ``error`` beside the lists, not raised: the
+        lists are what the user needs to fix it.
+
+        ``assess_scale=False`` leaves ``x_scale`` None. Reading the matrix
+        took 0.6 s of a 0.61 s call on 10,272 cells x 18,011 genes (it
+        samples 2,000 rows, so the cost follows the gene count), and the
+        dialog asks again on every reorder, when the answer cannot have
+        changed.
+        """
+        from skopia import fastmnn as fm  # noqa: PLC0415
+        from skopia import layer_scale  # noqa: PLC0415
+
+        cells, subset_name = self._resolve_cell_scope(cell_subset, active_cell_indices)
+        scope = np.arange(self.n_cells) if cells is None else np.asarray(cells, dtype=int)
+        obs = self.adata.obs.iloc[scope]
+        label_columns = []
+        for c in obs.columns:
+            if str(c).startswith(SUBSET_OBS_PREFIX) or self._obs_kind(obs[c]) not in self._LABEL_KINDS:
+                continue
+            n_labels = int(obs[c].nunique(dropna=True))
+            # One label cannot be a batch; one per cell is a barcode column.
+            if 2 <= n_labels < len(scope):
+                label_columns.append({'name': str(c), 'n_labels': n_labels})
+        names = [c['name'] for c in label_columns]
+        gene_columns = [
+            {'name': str(c), 'n_genes': int(self.adata.var[c].sum())}
+            for c in self.adata.var.columns if pd.api.types.is_bool_dtype(self.adata.var[c].dtype)
+        ]
+        default_genes, _ = self._fastmnn_gene_subset(None, False, subset_name)
+        # A combined dataset's 'sample' column is the file each cell came from.
+        suggested = 'sample' if 'skopia_combine' in self.adata.uns and 'sample' in names else None
+        out: dict[str, Any] = {
+            'n_cells': int(len(scope)),
+            'n_genes': self.n_genes,
+            'label_columns': label_columns,
+            'gene_columns': gene_columns,
+            'default_gene_subset': default_genes,
+            'layers': [str(name) for name in self.adata.layers.keys()],
+            'x_scale': layer_scale.assess_matrix_scale(self.adata.X)['verdict'] if assess_scale else None,
+            'suggested_batch_key': suggested,
+            'cell_subset': subset_name,
+            'default_key': f'fastmnn_{subset_name}' if subset_name else 'fastmnn',
+            'batches': [], 'groups': [], 'merge_tree': None, 'error': None,
+        }
+        if not batch_key:
+            return out
+        try:
+            _, sizes, group_of, groups = self._fastmnn_batches(batch_key, group_key or None, scope)
+        except ValueError as e:
+            out['error'] = str(e)
+            return out
+        out['batches'] = [
+            {'label': b, 'n_cells': n, 'group': group_of[b] if group_of else None} for b, n in sizes.items()]
+        out['groups'] = groups or []
+        problems = fm.batch_problems(sizes, int(k))
+        if problems:
+            out['error'] = ' '.join(problems)
+            return out
+        if not auto_merge:
+            try:
+                out['merge_tree'] = self._fastmnn_tree(sizes, group_of, groups, merge_order, group_order)
+            except ValueError as e:
+                out['error'] = str(e)
+        return out
+
+    @staticmethod
+    def _fastmnn_tree(
+        sizes: dict[str, int], group_of: dict[str, str] | None, groups: list[str] | None,
+        merge_order: list[str] | None, group_order: list[str] | None,
+    ) -> Any:
+        """The nested pairs a run merges, from the orders as the dialog
+        sends them."""
+        from skopia import fastmnn as fm  # noqa: PLC0415
+
+        return fm.binarize_tree(fm.grouped_merge_tree(
+            sizes, group_of,
+            group_order=[str(g) for g in group_order] if group_order else groups,
+            batch_order=[str(b) for b in merge_order] if merge_order else None))
+
+    def prepare_fastmnn(
+        self,
+        batch_key: str,
+        merge_order: list[str] | None = None,
+        group_key: str | None = None,
+        group_order: list[str] | None = None,
+        auto_merge: bool = False,
+        k: int = 20,
+        prop_k: float | None = None,
+        d: int = 50,
+        ndist: float = 3.0,
+        cos_norm: bool = True,
+        min_batch_skip: float = 0.0,
+        gene_subset: str | list[str] | dict[str, Any] | None = None,
+        use_all_genes: bool = False,
+        layer: str | None = None,
+        key_added: str = 'fastmnn',
+        seed: int = 0,
+        merge_tree: list[Any] | None = None,
+        active_cell_indices: list[int] | None = None,
+        cell_subset: str | None = None,
+    ) -> tuple[Callable[..., dict[str, Any]], Callable[[dict[str, Any]], dict[str, Any]]]:
+        """Integrate batches with fastMNN; see :mod:`skopia.fastmnn` for the
+        method.
+
+        Reads log-normalized expression and writes ``obsm['X_<key>']``: the
+        cells' coordinates in a PCA shared by the batches, corrected so that
+        cells of the same kind from different batches sit together (NaN
+        outside the run). Nothing else is changed: ``.X`` is not corrected.
+        Neighbors, and so UMAP and clustering, are then run on that
+        embedding. The run's record, with the variance each merge removed
+        from each batch, goes to ``uns['skopia_fastmnn']``.
+
+        Args:
+            batch_key: label column naming each cell's batch (sample).
+            merge_order: batch labels in merge order; the first is the first
+                reference. None is the column's own order. Under a group
+                column it orders the batches inside each group, where None
+                means largest first.
+            group_key: a coarser label column (a developmental stage). The
+                batches of one group are merged first, then the groups.
+            group_order: groups in merge order; None is the column's order.
+            auto_merge: ignore the orders and merge the two most similar
+                sets at every step.
+            k, prop_k, d, ndist, cos_norm, min_batch_skip: as in batchelor.
+            gene_subset: genes for the PCA. None takes the highly variable
+                genes when the dataset has them (a cell subset's own first).
+            use_all_genes: use every gene, whatever columns exist.
+            layer: read this layer instead of ``.X``.
+            key_added: the embedding is ``X_<key_added>``. Left at
+                ``fastmnn``, a named subset's run goes to
+                ``X_fastmnn_<subset>``.
+            merge_tree: the exact nested order, as the record stores it; it
+                wins over ``merge_order`` / ``group_order`` (the code export
+                replays a run with it).
+        """
+        from scipy import sparse  # noqa: PLC0415
+
+        from skopia import fastmnn as fm  # noqa: PLC0415
+        from skopia import layer_scale  # noqa: PLC0415
+
+        cell_indices, subset_name = self._resolve_cell_scope(cell_subset, active_cell_indices)
+        scope = np.arange(self.n_cells) if cell_indices is None else np.asarray(cell_indices, dtype=int)
+        k, d, seed = int(k), int(d), int(seed)
+        if k < 1:
+            raise ValueError("k must be at least 1.")
+        if d < 2:
+            raise ValueError("At least 2 components are needed.")
+        if prop_k is not None and not 0 < float(prop_k) < 1:
+            raise ValueError("The proportion of cells used as neighbors must be between 0 and 1.")
+        if float(ndist) <= 0:
+            raise ValueError("ndist must be positive.")
+        if float(min_batch_skip) < 0:
+            raise ValueError("min_batch_skip cannot be negative.")
+
+        # Where it goes.
+        if not isinstance(key_added, str) or not key_added.strip():
+            raise ValueError("The embedding needs a name.")
+        base = self._sanitize_subset_name(key_added.strip())
+        base = base[2:] if base.startswith('X_') and len(base) > 2 else base
+        if base == 'fastmnn' and subset_name is not None:
+            base = f'fastmnn_{subset_name}'
+        name = f'X_{base}'
+        if name == 'X_pca' or name.startswith('X_pca_'):
+            raise ValueError(
+                f"'{name}' is in the PCA's own namespace, where re-running PCA would delete it; "
+                "choose another name.")
+        if name in self.adata.obsm and name not in self._fastmnn_store():
+            raise ValueError(f"obsm['{name}'] already exists and is not a fastMNN result; choose another name.")
+
+        # Which batches, in which order.
+        labels, sizes, group_of, groups = self._fastmnn_batches(batch_key, group_key or None, scope)
+        problems = fm.batch_problems(sizes, k)
+        if problems:
+            raise ValueError(' '.join(problems))
+        if auto_merge:
+            tree = None
+        elif merge_tree is not None:
+            tree = fm.binarize_tree(self._plain(merge_tree))
+            if sorted(str(b) for b in fm.tree_leaves(tree)) != sorted(sizes):
+                raise ValueError("The merge order must name every batch exactly once.")
+        else:
+            tree = self._fastmnn_tree(sizes, group_of, groups, merge_order, group_order)
+
+        # Which values.
+        source = self._resolve_source_matrix(layer)
+        verdict = layer_scale.assess_matrix_scale(source)['verdict']
+        where = '.X' if layer in (None, 'X') else f"layer '{layer}'"
+        if verdict in ('raw_counts', 'normalized_linear'):
+            raise ValueError(
+                f"fastMNN reads log-normalized expression and {where} holds "
+                f"{layer_scale.SCALE_LABELS[verdict]}. Run Normalize Total and Log1p first, "
+                "or pick a layer that holds log-normalized values.")
+        if verdict in ('z_scored', 'binary', 'empty'):
+            raise ValueError(
+                f"fastMNN reads log-normalized expression and {where} is "
+                f"{layer_scale.SCALE_LABELS[verdict]}. Pick a layer that holds log-normalized values.")
+        notes: list[str] = []
+        if verdict != 'log_normalized':
+            notes.append(f"Could not confirm that {where} is log-normalized "
+                         f"({layer_scale.SCALE_LABELS[verdict]}); it was used as it is.")
+        gene_subset, auto_label = self._fastmnn_gene_subset(gene_subset, bool(use_all_genes), subset_name)
+        # The gene mask is a session-only Gene Panel view; it must not change
+        # an embedding that is written into the file.
+        gene_mask, subset_type, _ = self._resolve_gene_mask(gene_subset, apply_visible_mask=False)
+        subset_type = auto_label or subset_type
+        n_genes_used = int(gene_mask.sum())
+        d_used = min(d, min(len(scope), n_genes_used) - 1)
+        if d_used < 2:
+            raise ValueError(
+                f"{len(scope):,} cells and {n_genes_used:,} genes cannot give 2 components.")
+        if d_used < d:
+            notes.append(f"{d} components were asked for; the data allow {d_used}.")
+
+        # Snapshot: the job must not see a later edit of the matrix.
+        matrix = source[scope][:, gene_mask]
+        matrix = matrix.copy() if sparse.issparse(matrix) else np.array(matrix)
+        n_obs = self.n_cells
+        params: dict[str, Any] = {
+            'batch_key': batch_key, 'group_key': group_key or None, 'merge_tree': tree,
+            'auto_merge': bool(auto_merge), 'k': k,
+            'prop_k': None if prop_k is None else float(prop_k), 'd': d_used,
+            'ndist': float(ndist), 'cos_norm': bool(cos_norm), 'min_batch_skip': float(min_batch_skip),
+            'gene_subset': gene_subset, 'use_all_genes': gene_subset is None,
+            'layer': None if layer in (None, 'X') else layer,
+            'key_added': base, 'seed': seed,
+        }
+        if subset_name is not None:
+            params['cell_subset'] = subset_name
+
+        def compute_fn(report: Callable[[float, str], None] | None = None) -> dict[str, Any]:
+            return fm.fastmnn(
+                matrix, labels, merge_order=tree, auto_merge=bool(auto_merge), k=k,
+                prop_k=None if prop_k is None else float(prop_k), d=d_used, ndist=float(ndist),
+                cos_norm=bool(cos_norm), min_batch_skip=float(min_batch_skip), seed=seed, report=report)
+
+        def apply_fn(result: dict[str, Any]) -> dict[str, Any]:
+            if self.n_cells != n_obs:
+                raise ValueError("The dataset's cells changed while fastMNN ran; run it again.")
+            from datetime import datetime, timezone  # noqa: PLC0415
+
+            full = np.full((n_obs, d_used), np.nan, dtype=np.float32)
+            full[scope] = result['corrected']
+            self.adata.obsm[name] = full
+
+            def share(v: float) -> float | None:
+                return float(v) if np.isfinite(v) else None
+
+            merges = []
+            for m in result['merges']:
+                involved = m['left'] + m['right']
+                merges.append({
+                    'left': m['left'], 'right': m['right'],
+                    'n_left_cells': m['n_left_cells'], 'n_right_cells': m['n_right_cells'],
+                    'n_pairs': m['n_pairs'], 'batch_size': share(m['batch_size']),
+                    'skipped': m['skipped'],
+                    'lost_var': {b: share(m['lost_var'][b]) for b in involved},
+                })
+            worst = fm.max_lost_var(result['merges'])
+            batches = [
+                {'label': b, 'n_cells': sizes[b], 'group': group_of[b] if group_of else None,
+                 'max_lost_var': worst.get(b)}
+                for b in sizes]
+            high = [b for b in batches
+                    if b['max_lost_var'] is not None and b['max_lost_var'] > fm.LOST_VAR_CONCERN]
+            run_notes = list(notes)
+            if high:
+                shown = ', '.join(f"{b['label']} ({b['max_lost_var']:.0%})" for b in high[:5])
+                run_notes.append(
+                    f"More than {fm.LOST_VAR_CONCERN:.0%} of the variance of {len(high)} "
+                    f"batch{'es' if len(high) > 1 else ''} was removed in one merge: {shown}"
+                    + (f" and {len(high) - 5} more" if len(high) > 5 else '') + ". "
+                    "That much lies along a batch difference, which happens when the two sides of a "
+                    "merge differ in biology and not only in batch. Check that populations present in "
+                    "one side only are still apart, and consider another merge order.")
+            ratio = np.asarray(result['var_explained'], dtype=float)
+            summary: dict[str, Any] = {
+                'status': 'completed',
+                'embedding_name': name,
+                'key_added': base,
+                'batch_key': batch_key,
+                'group_key': group_key or None,
+                'n_cells': int(len(scope)),
+                'n_batches': len(sizes),
+                'n_genes_used': n_genes_used,
+                'gene_subset_type': subset_type,
+                'd': d_used,
+                'variance_explained': float(ratio.sum()),
+                'batches': batches,
+                'merges': merges,
+                'merge_tree': result['tree'],
+                'auto_merge': bool(auto_merge),
+                'notes': run_notes,
+            }
+            if subset_name is not None:
+                summary['cell_subset'] = subset_name
+            record = {
+                'key': name,
+                'created_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+                'params': params,
+                **{key: v for key, v in summary.items() if key not in ('status', 'embedding_name')},
+            }
+            store = self._fastmnn_store()
+            store[name] = json.dumps(record)
+            self.adata.uns[FASTMNN_UNS] = store
+            if subset_name is not None:
+                self._subset_record_step(subset_name, 'fastmnn', name, {
+                    'batch_key': batch_key, 'd': d_used, 'k': k})
+            self._log_action('fastmnn', params, {
+                **{key: summary[key] for key in (
+                    'embedding_name', 'n_cells', 'n_batches', 'n_genes_used', 'gene_subset_type',
+                    'merge_tree')},
+                'max_lost_var': max(worst.values()) if worst else None,
+                'n_skipped': sum(1 for m in merges if m['skipped']),
+            }, subset=cell_indices)
+            return summary
+
+        return compute_fn, apply_fn
 
     # =========================================================================
     # Metacells
