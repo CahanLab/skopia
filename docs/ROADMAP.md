@@ -163,3 +163,43 @@ Open items, none blocking:
   reads it through `GET /api/obs/{column}`, so a column whose name contains
   `/` cannot be used. The earlier roadmap line "No preview of the size
   distribution before the run" is closed for grouping by annotation only.
+
+## Found while building fastMNN integration (2026-12-09)
+
+Open items, none blocking:
+
+- **No comparison with the R package.** The port is tested against a
+  transcription of `.fast_mnn_core` kept in `test_fastmnn.py`, which checks
+  the vectorization, not the reading of the R code. bioconda has no
+  `osx-arm64` build of batchelor (its dependencies exist) and building it from
+  source was not permitted in the session that wrote the port. On the Intel
+  iMac `bioconda::bioconductor-batchelor` installs; run `fastMNN` and
+  `skopia.fastmnn.fastmnn` on the same log-normalized matrix with the same
+  merge order and compare `corrected` up to component sign, plus `lost.var`
+  and `batch.size`. The PCA solvers differ (IRLBA there, ARPACK here), so
+  expect agreement to solver tolerance, not to 1e-9.
+- The neighbor search is exact brute force. Timed on a synthetic matrix
+  (2,000 genes, 50 components, MacBook): 20,000 cells in 8 batches took 4.0 s
+  for the PCA and 2.1 s for the merges; 100,000 cells in 20 batches took
+  20.8 s and 10.0 s. Automatic order searches every pair of batches first and
+  was not timed at that size. No approximate search is offered.
+- Not ported: `restrict`, `weights`, `correct.all`, and the low-rank
+  reconstructed expression. The rotation is not stored, so corrected values
+  cannot be mapped back to genes.
+- Evidence is thin. The limb check (four samples, 10,272 cells) has no cell
+  type labels. The one labeled check is a 713-cell sample of the Pijuan-Sala
+  atlas with a median of 20 cells per type, where integrating by stage
+  lowered the share of same-type neighbors from 0.65 to 0.57 while stage
+  mixing rose from 0.60 to 0.75 (`docs/guide/analyze/integration.md`). That
+  is what tiny batches should give, but it cannot separate a data limit from
+  a fault in the port. A labeled dataset at full size (the atlas itself, by
+  sample within stage) together with the R comparison above would settle it.
+- A run can be replaced by running again under its name but there is no
+  button that deletes one; a subset's own run goes with the subset.
+- *Group by group* needs the stage as an `.obs` column. A combined dataset
+  has only `sample`; nothing derives a stage from sample names.
+- The Neighbors variance chart still requests the plain PCA's variance and
+  shows nothing when the PC source is an integrated embedding without one
+  (`/api/scanpy/cell_pca_variance` answers 400, which the modal ignores).
+- A gene set from the Gene Panel cannot be picked in the dialog; only
+  boolean `.var` columns or every gene (the API takes a list).

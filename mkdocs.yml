@@ -151,6 +151,7 @@ nav:
           - Named subsets and the subset tree: guide/cells/subsets.md
       - Analyze:
           - Preprocess: guide/analyze/preprocess.md
+          - Integrate batches (fastMNN): guide/analyze/integration.md
           - PCA, neighbors, UMAP, Leiden: guide/analyze/cell-analysis.md
           - Tight clusters: guide/analyze/tight-clusters.md
           - Metacells: guide/analyze/metacells.md

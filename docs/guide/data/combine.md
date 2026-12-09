@@ -129,6 +129,7 @@ Because `uns['skopia_combine']` records the resolved policy, an exported combine
 
 ## Related
 
+- [Integrate batches (fastMNN)](../analyze/integration.md): correct batch differences between the combined samples
 - [Datasets, split view and compare](datasets.md): hold datasets side by side without merging them
 - [The .obs manager](obs-manager.md): merge, rename or drop columns after combining
 - [Sections and territories](../spatial/sections-territories.md)

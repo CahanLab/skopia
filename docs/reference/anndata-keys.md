@@ -60,6 +60,13 @@ These are scanpy's own keys, written by scanpy's functions.
 
 **Scoped to a named subset `<name>`**, the same steps write only suffixed keys and never the dataset's own: `var['highly_variable__<name>']`, `obsm['X_pca_<name>']` with `varm['PCs_<name>']` and `uns['pca_<name>']`, `obsp['<name>_connectivities']` / `obsp['<name>_distances']` with `uns['<name>']`, `obsm['X_umap_<name>']`, and `obs['leiden_<name>']`. For this reason the names `spatial`, `neighbors`, `pca`, `umap`, `leiden` and `hvg` are refused as subset names.
 
+## Integration
+
+| Where | What | Guide |
+|---|---|---|
+| `obsm['X_fastmnn']` | Batch-corrected principal components from fastMNN, NaN outside the cells that were integrated; `X_<name>` for a run given a name, `X_fastmnn_<subset>` on a named subset. | [Integrate batches](../guide/analyze/integration.md) |
+| `uns['skopia_fastmnn'][<obsm key>]` | The run as a JSON string: parameters, batches, the merge tree, and per merge the pairs, agreement and variance lost per batch. | [Integrate batches](../guide/analyze/integration.md) |
+
 ## Tight clusters and metacells
 
 | Where | What | Guide |

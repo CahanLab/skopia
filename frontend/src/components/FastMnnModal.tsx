@@ -391,6 +391,12 @@ export default function FastMnnModal() {
                 </select>
                 <span style={{ color: '#888' }}>which sample, run or donor each cell came from</span>
               </div>
+              {plan && !batchKey && (
+                <div style={dark.hint} data-testid="fastmnn-batch-hint">
+                  Only label columns are listed. Sample numbers stored as numbers are not: convert that column to
+                  categorical in the .obs manager first.
+                </div>
+              )}
 
               {batchKey && (
                 <>

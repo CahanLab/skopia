@@ -83,14 +83,14 @@ Builds the k-nearest-neighbor graph of the cells (`sc.pp.neighbors`) on a PCA em
 
 | Parameter | Default | What it does |
 |---|---|---|
-| **PC source** | `X_pca (all PCs)` | The PCA embedding to use, including any PC subset from PCA Loadings |
+| **PC source** | `X_pca (all PCs)`, or the integrated embedding when there is one | The embedding to build the graph on: the PCA, a PC subset from PCA Loadings, or the corrected components from [Integrate batches](integration.md) |
 | **Neighbors** | 15 | Number of neighbors per cell |
 | **PCs to use** | blank (all) | How many leading components of the PC source to use |
 | **Metric** | `euclidean` | `euclidean`, `cosine` or `manhattan` |
 
 Above the parameters, a bar chart shows the percent of variance each PC explains, with an elbow marked when one is found (Kneedle, [Satopää et al. 2011](../../references.md#satopaa2011)). Use it to choose **PCs to use**: components past the elbow add little variance.
 
-On a saved subset, **PC source** points at the subset's own PCA (`X_pca_<name>`) unless you choose another.
+On a saved subset, **PC source** points at the subset's own PCA (`X_pca_<name>`) unless you choose another. After [Integrate batches](integration.md) it starts on the integrated embedding instead (`X_fastmnn`; a subset's own first), since a graph left on `X_pca` would be the uncorrected one, and a dataset that was integrated needs no plain PCA to run Neighbors.
 
 | Where | What |
 |---|---|
@@ -177,6 +177,7 @@ Builds a 2-D embedding from two numeric `.obs` columns, for example a barnyard p
 ## Related
 
 - [Preprocess](preprocess.md)
+- [Integrate batches (fastMNN)](integration.md): corrected components for Neighbors when samples differ by batch
 - [Diffusion maps and pseudotime](diffusion.md): also takes any graph
 - [Tight clusters](tight-clusters.md): labels only the cells whose cluster is stable
 - [Metacells](metacells.md): groups near-identical cells on the kNN graph into a smaller dataset
