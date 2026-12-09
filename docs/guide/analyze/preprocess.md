@@ -25,7 +25,8 @@ The **Analyze** button in the top toolbar opens one modal for the scanpy-style o
 4. **Exclude Genes**, or its **Mark** variant that removes nothing.
 5. **Normalize Total**.
 6. **Log1p Transform**.
-7. **Highly Variable Genes**.
+7. **Cell cycle** (optional): scores the cells and flags the genes of the division program, which Highly Variable Genes then leaves out. It has [its own page](cell-cycle.md).
+8. **Highly Variable Genes**.
 
 Then continue on the Cells tab with PCA ([PCA, neighbors, UMAP, Leiden](cell-analysis.md)). **Smooth (kNN)** needs a neighbor graph, so it comes after Neighbors or Spatial Neighbors.
 
@@ -173,6 +174,7 @@ Flags the genes whose variance across cells is high for their mean expression (`
 | **Min dispersion** | 0.5 | Minimum normalized dispersion |
 | **Method** | `cell_ranger` | `seurat` ([Satija et al. 2015](../../references.md#satija2015)), `cell_ranger` ([Zheng et al. 2017](../../references.md#zheng2017)) or `seurat_v3` ([Stuart et al. 2019](../../references.md#stuart2019)) |
 | **Gene Subset** | none | Boolean `.var` columns. Detection runs on those genes alone; see below. |
+| **Leave out genes in** | `cell_cycle_related`, once it exists | Boolean `.var` columns whose genes cannot be selected; see below. |
 | **Detect within groups of** | none | A categorical `.obs` column. Detection runs inside each group; see below. |
 | **Add union column** | `false` | With groups: also write the genes variable in any group |
 | **Add intersection column** | `false` | With groups: also write the genes variable in every group |
@@ -189,6 +191,14 @@ Genes with no dispersion are left off the plot and counted. `cell_ranger` can gi
 Pick one or more boolean `.var` columns, such as the `analysis_genes` column that Exclude Genes → **Mark** writes. With two or more, choose **AND (intersection)** or **OR (union)**. Only these genes compete for **Top N genes** and fill the dispersion bins; every other gene is written as not variable. The subset applies on the whole dataset, on a cell subset, and within each group of a split run, and the preview uses the same genes.
 
 On the Grosswendt demo (700 cells, normalized and log-transformed, `cell_ranger`, Top N 2,000) after a **Protein-coding only** Mark, the run flagged 2,000 genes, none outside the 17,156 in `analysis_genes`.
+
+### Leave out genes in
+
+Pick boolean `.var` columns whose genes may not be selected. With two or more, a gene in any of them is left out. The genes are taken out of the candidates exactly as the genes outside a Gene Subset are: they do not compete for **Top N genes**, do not fill the dispersion bins, and are written as not variable. They stay in the dataset and stay plottable. With a Gene Subset picked as well, the candidates are the subset's genes less the ones left out.
+
+The `cell_cycle_related` column that [Cell cycle](cell-cycle.md) writes is lit by default whenever it exists, so a run after that step keeps the division program out of the selection without a further choice. Click the pill to let those genes be selected again. The result line says how many genes were left out, the preview follows the pills, and the choice is stored in the analysis record. The exclusion applies on the whole dataset, on a cell subset, and within each group of a split run, so the union and intersection columns hold none of the genes either.
+
+On three combined hindlimb samples (8,261 cells, `cell_ranger`, Top N 2,000 per sample) with 614 genes flagged, the union held 3,208 genes and none of the 614; before, 153 of the union's 3,196 genes were among them.
 
 ### Detect within groups of
 

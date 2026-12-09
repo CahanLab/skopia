@@ -30,12 +30,13 @@ The **variance lost** is the diagnostic to read after a run. Removing each side'
 
 1. Put the samples in one dataset with [Combine datasets](../data/combine.md). Combine records each cell's source in a `sample` column, which the tool preselects.
 2. Normalize and log-transform ([Preprocess](preprocess.md)). The tool refuses raw counts.
-3. Run **Highly Variable Genes** with **Detect within groups of** set to the sample column and **Add union column** set to `true`. The union (`highly_variable__union`) holds every gene that is variable in at least one sample, and the tool preselects it.
-4. Open **Analyze → Cells → Integrate batches (fastMNN)** and click **Open Integration tool…**.
-5. Check the **Batch column** and choose the **Merge order**. The line under the list writes the order out, for example `((E11 + E13) + E15) + E18`: the left side of each `+` stays put and the right side is moved onto it. It is the backend's own plan for the settings as they stand.
-6. Click **Integrate**. The result panel lists each merge with its pairs, agreement and variance lost.
-7. Open **Analyze → Cells → Neighbors**. **PC source** now starts on the integrated embedding (`X_fastmnn`). Run Neighbors, then UMAP and Leiden as usual ([PCA, neighbors, UMAP, Leiden](cell-analysis.md)). A plain PCA is not needed.
-8. Color the new UMAP by the batch column to see whether the batches mix, and by marker genes to check that distinct cell types are still apart.
+3. Optional, and worth it when the samples hold many dividing cells: run [Cell cycle](cell-cycle.md), so that the next step leaves the genes of the division program out.
+4. Run **Highly Variable Genes** with **Detect within groups of** set to the sample column and **Add union column** set to `true`. The union (`highly_variable__union`) holds every gene that is variable in at least one sample, and the tool preselects it.
+5. Open **Analyze → Cells → Integrate batches (fastMNN)** and click **Open Integration tool…**.
+6. Check the **Batch column** and choose the **Merge order**. The line under the list writes the order out, for example `((E11 + E13) + E15) + E18`: the left side of each `+` stays put and the right side is moved onto it. It is the backend's own plan for the settings as they stand.
+7. Click **Integrate**. The result panel lists each merge with its pairs, agreement and variance lost.
+8. Open **Analyze → Cells → Neighbors**. **PC source** now starts on the integrated embedding (`X_fastmnn`). Run Neighbors, then UMAP and Leiden as usual ([PCA, neighbors, UMAP, Leiden](cell-analysis.md)). A plain PCA is not needed.
+9. Color the new UMAP by the batch column to see whether the batches mix, and by marker genes to check that distinct cell types are still apart.
 
 With a cell mask active, only the masked cells are integrated. With a [saved subset](../cells/subsets.md) active, the result is the subset's own (`X_fastmnn_<name>`) and is listed in the subset tree.
 
@@ -71,6 +72,9 @@ Nothing else changes: `.X`, the layers, `X_pca` and existing graphs are left as 
 
 !!! tip "Choosing the order for a time course"
     With one sample per stage, use **As listed** in stage order. With several samples per stage, add a stage column and use **Group by group**. Start from a stage that is large and holds most cell types; batchelor's advice is that the reference should be the most diverse batch. Pijuan-Sala et al. started from the latest stage. Try both ends and compare the variance lost.
+
+!!! tip "Dividing cells"
+    The division program is shared across samples and cell types, so it shapes the components and the pairs. On three hindlimb samples (E11.5 to E15.5, 8,261 cells, 50 components, k = 20), 82% of a cell's 15 nearest neighbors in the integrated embedding were in its own cell-cycle phase; with the cell-cycle-related genes left out of the highly variable genes it was 53% (34% by chance). The components cannot be inspected or dropped after the run, and leaving the genes out did more than dropping components did. See [Cell cycle](cell-cycle.md).
 
 !!! tip "Reading the result"
     Few pairs and low agreement at one merge mean the two sides share little; check where that batch sits in the order. Variance lost above 10% is the signal to change the order, lower `k`, or accept that those batches should not be forced together. If the same cell type stays split by batch, raise `k`. If distinct cell types are pulled together, lower it.

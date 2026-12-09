@@ -2638,6 +2638,8 @@ class HighlyVariableGenesRequest(BaseModel):
     cell_subset: str | None = None
     #: The genes detection may consider; the full union the adaptor takes.
     gene_subset: str | list[str] | GeneSubsetSpec | None = None
+    #: Boolean .var columns whose genes may not be selected (cell_cycle_related).
+    exclude_columns: list[str] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -3286,6 +3288,7 @@ class HvgPreviewRequest(BaseModel):
     active_cell_indices: list[int] | None = None
     cell_subset: str | None = None
     gene_subset: str | list[str] | GeneSubsetSpec | None = None
+    exclude_columns: list[str] | None = None
 
 
 @router.post("/scanpy/highly_variable_genes/preview")
@@ -3337,6 +3340,7 @@ def run_highly_variable_genes(request: HighlyVariableGenesRequest, dataset: str 
             min_cells_per_group=request.min_cells_per_group,
             cell_subset=request.cell_subset,
             gene_subset=_gene_subset_arg(request.gene_subset),
+            exclude_columns=request.exclude_columns,
         )
     except KeyError as e:
         raise HTTPException(status_code=404, detail=str(e))
@@ -3922,6 +3926,65 @@ def run_fastmnn(request: FastMnnRequest, dataset: str | None = Query(None)):
 def fastmnn_results(dataset: str | None = Query(None)):
     """Stored fastMNN runs (parameters, batches, the merge table)."""
     return {"results": get_adaptor(dataset).fastmnn_results()}
+
+
+class CellCyclePlanRequest(BaseModel):
+    species: str | None = None
+    s_column: str | None = None
+    g2m_column: str | None = None
+    active_cell_indices: list[int] | None = None
+
+
+@router.post("/cell_cycle/plan")
+def cell_cycle_plan(request: CellCyclePlanRequest, dataset: str | None = Query(None)):
+    """What the Cell cycle tool offers for this dataset: the gene lists found,
+    the label columns, the last run (a POST: it takes the cell mask)."""
+    adaptor = get_adaptor(dataset)
+    try:
+        return adaptor.cell_cycle_plan(**request.model_dump())
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+class CellCycleRequest(BaseModel):
+    """Score cells for S and G2/M and flag the genes that follow the scores."""
+    species: str | None = None            # None: guessed from the gene names
+    s_column: str | None = None           # two boolean .var columns in place of the shipped lists
+    g2m_column: str | None = None
+    min_r: float = 0.15
+    find_genes: bool = True
+    auto_groups: bool = True
+    group_columns: list[str] | None = None
+    resolution: float = 0.1
+    var_column: str = 'cell_cycle_related'
+    active_cell_indices: list[int] | None = None
+    seed: int = 0
+
+
+@router.post("/cell_cycle", status_code=202)
+def run_cell_cycle(request: CellCycleRequest, dataset: str | None = Query(None)):
+    """Cell-cycle scores and cell-cycle-related genes (background task)."""
+    adaptor = get_adaptor(dataset)
+    try:
+        compute_fn, apply_fn = adaptor.prepare_cell_cycle(**request.model_dump())
+        task_id = task_manager.submit(compute_fn, apply_fn)
+        return {"task_id": task_id, "status": "running"}
+    except HTTPException:
+        raise
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/cell_cycle/result")
+def cell_cycle_result(dataset: str | None = Query(None)):
+    """The stored record of the last Cell cycle run, with its gene table."""
+    return {"result": get_adaptor(dataset).cell_cycle_result()}
 
 
 class DiffmapRequest(BaseModel):

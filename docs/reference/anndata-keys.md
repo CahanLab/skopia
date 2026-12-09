@@ -60,6 +60,15 @@ These are scanpy's own keys, written by scanpy's functions.
 
 **Scoped to a named subset `<name>`**, the same steps write only suffixed keys and never the dataset's own: `var['highly_variable__<name>']`, `obsm['X_pca_<name>']` with `varm['PCs_<name>']` and `uns['pca_<name>']`, `obsp['<name>_connectivities']` / `obsp['<name>_distances']` with `uns['<name>']`, `obsm['X_umap_<name>']`, and `obs['leiden_<name>']`. For this reason the names `spatial`, `neighbors`, `pca`, `umap`, `leiden` and `hvg` are refused as subset names.
 
+## Cell cycle
+
+| Where | What | Guide |
+|---|---|---|
+| `obs['S_score']`, `obs['G2M_score']`, `obs['phase']` | scanpy's cell-cycle scores and phase (`G1`, `S`, `G2M`); NaN and `unassigned` outside the cells that were scored. | [Cell cycle](../guide/analyze/cell-cycle.md) |
+| `obs['pct_cell_cycle']` | Percent of a cell's counts in the listed S and G2/M genes; written when the file has a `counts` layer. | [Cell cycle](../guide/analyze/cell-cycle.md) |
+| `var['cell_cycle_related']` | True for the listed genes and the genes found to follow a score. Highly Variable Genes leaves these out by default. | [Cell cycle](../guide/analyze/cell-cycle.md) |
+| `uns['skopia_cell_cycle']` | The last run as a JSON string: parameters, counts, the table of related genes. | [Cell cycle](../guide/analyze/cell-cycle.md) |
+
 ## Integration
 
 | Where | What | Guide |

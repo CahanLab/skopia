@@ -38,6 +38,7 @@ export function hvgPreviewBody(
   params: Record<string, unknown>,
   activeIndices: number[] | null,
   geneSubset: GeneSubsetSpec = null,
+  excludeColumns: string[] = [],
 ): Record<string, unknown> | null {
   if (typeof params.split_by === 'string' && params.split_by !== '') return null
   const top = params.n_top_genes
@@ -52,6 +53,7 @@ export function hvgPreviewBody(
   if (typeof params.flavor === 'string' && params.flavor) body.flavor = params.flavor
   if (activeIndices) body.active_cell_indices = activeIndices
   if (geneSubset != null) body.gene_subset = geneSubset
+  if (excludeColumns.length > 0) body.exclude_columns = excludeColumns
   return body
 }
 

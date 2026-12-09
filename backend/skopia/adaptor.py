@@ -1037,6 +1037,9 @@ TIGHT_UNS = 'skopia_tight_clusters'
 #: fastMNN runs, keyed by their .obsm key: a JSON string each (the merge table
 #: is nested).
 FASTMNN_UNS = 'skopia_fastmnn'
+#: The last Cell cycle run: one JSON string (parameters, counts, the table
+#: of related genes).
+CELL_CYCLE_UNS = 'skopia_cell_cycle'
 _LINE_DEFAULTS: dict[str, Any] = {
     'dimX': 0, 'dimY': 1, 'smoothedPoints': None, 'drawType': 'pencil',
     'closed': False, 'visible': True, 'strokeColor': '#4ecdc4',
@@ -9692,6 +9695,7 @@ class DataAdaptor:
         self, *, split_by, n_top_genes, min_mean, max_mean, min_disp, flavor,
         n_bins, active_cell_indices, add_union, add_intersection,
         min_cells_per_group, gene_subset=None, gene_mask=None,
+        exclude_columns=None, n_excluded=0,
     ) -> dict[str, Any]:
         """HVG detection within each group of ``split_by``. See the caller."""
         groups, skipped = self._prepare_hvg_groups(
@@ -9738,6 +9742,8 @@ class DataAdaptor:
             'n_total_genes': self.n_genes,
             'flavor': flavor,
         }
+        if exclude_columns:
+            result['n_genes_excluded'] = n_excluded
         self._log_action('highly_variable_genes', {
             'n_top_genes': n_top_genes,
             'min_mean': min_mean,
@@ -9750,6 +9756,7 @@ class DataAdaptor:
             'add_intersection': add_intersection,
             'min_cells_per_group': min_cells_per_group,
             **({'gene_subset': gene_subset} if gene_subset is not None else {}),
+            **({'exclude_columns': list(exclude_columns)} if exclude_columns else {}),
         }, result, subset=active_cell_indices)
         return result
 
@@ -9836,16 +9843,31 @@ class DataAdaptor:
         gene_totals = np.asarray(adata_sub.X.sum(axis=0)).ravel()
         return adata_sub[:, gene_totals > 0].copy()
 
-    def _hvg_gene_mask(self, gene_subset) -> np.ndarray | None:
-        """The genes an HVG run may consider, or None for every gene.
+    def _hvg_gene_mask(self, gene_subset, exclude_columns=None) -> tuple[np.ndarray | None, int]:
+        """(the genes an HVG run may consider, how many the exclusion took).
 
-        Resolved as PCA resolves its subset, without the session-only gene
-        mask: the flags are written into the file.
+        The mask is None for every gene. The subset is resolved as PCA
+        resolves its own, without the session-only gene mask: the flags are
+        written into the file. ``exclude_columns`` are boolean .var columns
+        (the Cell cycle step's ``cell_cycle_related``) whose genes may not be
+        selected; they are taken out of the subset, so they neither compete
+        for ``n_top_genes`` nor fill the dispersion bins, exactly as a gene
+        outside the subset.
         """
-        if gene_subset is None:
-            return None
-        mask, _, _ = self._resolve_gene_mask(gene_subset, apply_visible_mask=False)
-        return mask
+        mask = None
+        if gene_subset is not None:
+            mask, _, _ = self._resolve_gene_mask(gene_subset, apply_visible_mask=False)
+        if not exclude_columns:
+            return mask, 0
+        gone = np.zeros(self.n_genes, dtype=bool)
+        for col in exclude_columns:
+            gone |= self._column_to_bool_array(str(col))
+        allowed = np.ones(self.n_genes, dtype=bool) if mask is None else np.asarray(mask, dtype=bool)
+        n_excluded = int((allowed & gone).sum())
+        allowed = allowed & ~gone
+        if not allowed.any():
+            raise ValueError("The exclusion leaves no gene to select from.")
+        return allowed, n_excluded
 
     HVG_FLAVORS = ('seurat', 'cell_ranger', 'seurat_v3')
 
@@ -9860,6 +9882,7 @@ class DataAdaptor:
         active_cell_indices: list[int] | None = None,
         cell_subset: str | None = None,
         gene_subset: str | list[str] | dict[str, Any] | None = None,
+        exclude_columns: list[str] | None = None,
     ) -> dict[str, Any]:
         """Per-gene mean and dispersion with the genes these settings would
         flag, for the HVG modal's scatter. Nothing is written or recorded.
@@ -9876,7 +9899,7 @@ class DataAdaptor:
         if flavor not in self.HVG_FLAVORS:
             raise ValueError(f"flavor must be one of {', '.join(self.HVG_FLAVORS)}, got {flavor!r}")
         indices, _ = self._resolve_cell_scope(cell_subset, active_cell_indices)
-        gene_mask = self._hvg_gene_mask(gene_subset)
+        gene_mask, _ = self._hvg_gene_mask(gene_subset, exclude_columns)
         src = (self.adata if indices is None and gene_mask is None
                else self._hvg_input_for_cells(indices, gene_mask))
         df = sc.pp.highly_variable_genes(
@@ -9937,6 +9960,7 @@ class DataAdaptor:
         min_cells_per_group: int = 10,
         cell_subset: str | None = None,
         gene_subset: str | list[str] | dict[str, Any] | None = None,
+        exclude_columns: list[str] | None = None,
     ) -> dict[str, Any]:
         """Identify highly variable genes.
 
@@ -9974,13 +9998,18 @@ class DataAdaptor:
                 those genes alone, so only they compete for ``n_top_genes``
                 and fill the dispersion bins; every other gene is written
                 as not variable.
+            exclude_columns: Boolean .var columns whose genes may not be
+                selected, such as ``cell_cycle_related`` from the Cell cycle
+                step. They are taken out of the candidates like the genes
+                outside a gene subset, and stay in the dataset.
 
         Returns:
             Dict with operation status and number of HVGs. A split run returns
             ``groups`` (per-group counts), ``columns`` (everything written),
             ``skipped``, and the union / intersection sizes.
         """
-        gene_mask = self._hvg_gene_mask(gene_subset)
+        exclude_columns = [str(c) for c in (exclude_columns or [])]
+        gene_mask, n_excluded = self._hvg_gene_mask(gene_subset, exclude_columns)
         if split_by is not None:
             if subset:
                 raise ValueError(
@@ -10001,6 +10030,7 @@ class DataAdaptor:
                 add_union=add_union, add_intersection=add_intersection,
                 min_cells_per_group=min_cells_per_group,
                 gene_subset=gene_subset, gene_mask=gene_mask,
+                exclude_columns=exclude_columns, n_excluded=n_excluded,
             )
 
         indices, subset_name = self._resolve_cell_scope(cell_subset, active_cell_indices)
@@ -10072,6 +10102,10 @@ class DataAdaptor:
         }
         if gene_subset is not None:
             params['gene_subset'] = gene_subset
+        if exclude_columns:
+            params['exclude_columns'] = exclude_columns
+            result['n_genes_excluded'] = n_excluded
+        if gene_mask is not None:
             result['n_genes_considered'] = int(gene_mask.sum())
         if subset_name is not None:
             result['column'] = out_column
@@ -10079,7 +10113,8 @@ class DataAdaptor:
             params['cell_subset'] = subset_name
             self._subset_record_step(subset_name, 'hvg', out_column, {
                 'n_top_genes': n_top_genes, 'min_mean': min_mean, 'max_mean': max_mean,
-                'min_disp': min_disp, 'flavor': flavor, 'gene_subset': gene_subset})
+                'min_disp': min_disp, 'flavor': flavor, 'gene_subset': gene_subset,
+                **({'exclude_columns': exclude_columns} if exclude_columns else {})})
         self._log_action('highly_variable_genes', params, result, subset=indices)
         return result
 
@@ -11674,15 +11709,7 @@ class DataAdaptor:
 
         cells, subset_name = self._resolve_cell_scope(cell_subset, active_cell_indices)
         scope = np.arange(self.n_cells) if cells is None else np.asarray(cells, dtype=int)
-        obs = self.adata.obs.iloc[scope]
-        label_columns = []
-        for c in obs.columns:
-            if str(c).startswith(SUBSET_OBS_PREFIX) or self._obs_kind(obs[c]) not in self._LABEL_KINDS:
-                continue
-            n_labels = int(obs[c].nunique(dropna=True))
-            # One label cannot be a batch; one per cell is a barcode column.
-            if 2 <= n_labels < len(scope):
-                label_columns.append({'name': str(c), 'n_labels': n_labels})
+        label_columns = self._scope_label_columns(scope)
         names = [c['name'] for c in label_columns]
         gene_columns = [
             {'name': str(c), 'n_genes': int(self.adata.var[c].sum())}
@@ -11973,6 +12000,378 @@ class DataAdaptor:
                     'merge_tree')},
                 'max_lost_var': max(worst.values()) if worst else None,
                 'n_skipped': sum(1 for m in merges if m['skipped']),
+            }, subset=cell_indices)
+            return summary
+
+        return compute_fn, apply_fn
+
+    # =========================================================================
+    # Cell cycle: scores, and the genes that follow them
+    # =========================================================================
+
+    #: obs columns the step writes; the last only when the file has counts.
+    CELL_CYCLE_OBS = ('S_score', 'G2M_score', 'phase', 'pct_cell_cycle')
+    #: The .var flag. Highly Variable Genes leaves these genes out when its
+    #: dialog finds the column, so the name is shared with the frontend.
+    CELL_CYCLE_VAR = 'cell_cycle_related'
+    # Not the greys of 'unassigned'.
+    _PHASE_COLORS = {'G1': '#4c78a8', 'S': '#f58518', 'G2M': '#54a24b', 'unassigned': '#c7c7c7'}
+
+    def _cell_cycle_lists(
+        self, species: str | None, s_column: str | None, g2m_column: str | None,
+    ) -> tuple[np.ndarray, np.ndarray, str, str | None]:
+        """(S genes, G2/M genes, where they came from, species).
+
+        Two boolean .var columns when both are named; else the dataset's
+        ``cell_cycle_s`` / ``cell_cycle_g2m`` sets, which are the file's own
+        columns of those names when it carries a gene annotation (a cryten
+        object does) and otherwise the shipped lists for its species.
+        """
+        if s_column or g2m_column:
+            if not (s_column and g2m_column):
+                raise ValueError("Name both a column of S genes and a column of G2/M genes, or neither.")
+            return (self._column_to_bool_array(s_column), self._column_to_bool_array(g2m_column),
+                    'columns', None)
+        ann = self._gene_type_annotation(species)
+        if ann is None:
+            raise ValueError(
+                "Could not tell this dataset's species from its gene names. Choose human or mouse, "
+                "or name two boolean .var columns that list S and G2/M genes.")
+        sets = ann.sets
+        if 'cell_cycle_s' not in sets or 'cell_cycle_g2m' not in sets:
+            raise ValueError(
+                "This dataset's gene annotation has no cell_cycle_s and cell_cycle_g2m sets. Name two "
+                "boolean .var columns that list S and G2/M genes.")
+        own = ann.set_source.get('cell_cycle_s') == 'file' and ann.set_source.get('cell_cycle_g2m') == 'file'
+        return (np.asarray(sets['cell_cycle_s'], dtype=bool), np.asarray(sets['cell_cycle_g2m'], dtype=bool),
+                'file' if own else 'shipped', species or self.guess_species().get('species'))
+
+    def _scope_label_columns(self, scope: np.ndarray) -> list[dict[str, Any]]:
+        """Label columns that split the cells in scope into 2 or more groups."""
+        obs = self.adata.obs.iloc[scope]
+        out = []
+        for c in obs.columns:
+            if str(c).startswith(SUBSET_OBS_PREFIX) or self._obs_kind(obs[c]) not in self._LABEL_KINDS:
+                continue
+            n_labels = int(obs[c].nunique(dropna=True))
+            # One label groups nothing; one per cell is a barcode column.
+            if 2 <= n_labels < len(scope):
+                out.append({'name': str(c), 'n_labels': n_labels})
+        return out
+
+    def cell_cycle_result(self, genes: bool = True) -> dict[str, Any] | None:
+        """The stored record of the last Cell cycle run, or None."""
+        stored = self.adata.uns.get(CELL_CYCLE_UNS)
+        if stored is None:
+            return None
+        try:
+            rec = json.loads(str(stored))
+        except (TypeError, ValueError):
+            return None
+        if not genes:
+            rec.pop('genes', None)
+        return rec
+
+    def cell_cycle_plan(
+        self,
+        species: str | None = None,
+        s_column: str | None = None,
+        g2m_column: str | None = None,
+        active_cell_indices: list[int] | None = None,
+    ) -> dict[str, Any]:
+        """What the Cell cycle tool should offer for this dataset.
+
+        The gene lists are resolved as a run resolves them; lists that cannot
+        be used come back in ``lists.error`` beside everything else, not
+        raised, since the other fields are what the user needs to fix it.
+        """
+        from skopia import cell_cycle as cyc  # noqa: PLC0415
+        from skopia import layer_scale  # noqa: PLC0415
+
+        cells = self._validate_cell_indices(active_cell_indices)
+        scope = np.arange(self.n_cells) if cells is None else np.asarray(cells, dtype=int)
+        lists: dict[str, Any] = {'source': None, 'n_s': 0, 'n_g2m': 0, 'error': None}
+        found_species = species or self.guess_species().get('species')
+        try:
+            s_mask, g_mask, source, sp_used = self._cell_cycle_lists(species, s_column, g2m_column)
+            det = cyc.detected_genes(self.adata.X[scope])
+            lists.update(source=source, n_s=int((s_mask & det).sum()), n_g2m=int((g_mask & det).sum()))
+            found_species = sp_used or found_species
+            if min(lists['n_s'], lists['n_g2m']) < cyc.MIN_LISTED:
+                lists['error'] = (
+                    f"Only {lists['n_s']} S and {lists['n_g2m']} G2/M genes of the lists are detected "
+                    f"in these cells; {cyc.MIN_LISTED} of each are needed.")
+        except ValueError as e:
+            lists['error'] = str(e)
+        label_columns = self._scope_label_columns(scope)
+        names = [c['name'] for c in label_columns]
+        # A combined dataset's 'sample' column is the file each cell came from.
+        suggested = ['sample'] if 'skopia_combine' in self.adata.uns and 'sample' in names else []
+        return {
+            'n_cells': int(len(scope)),
+            'n_genes': self.n_genes,
+            'species': found_species,
+            'lists': lists,
+            'label_columns': label_columns,
+            'suggested_group_columns': suggested,
+            'gene_columns': [
+                {'name': str(c), 'n_genes': int(self.adata.var[c].sum())}
+                for c in self.adata.var.columns if pd.api.types.is_bool_dtype(self.adata.var[c].dtype)],
+            'has_counts': self._counts_source() == 'counts',
+            'x_scale': layer_scale.assess_matrix_scale(self.adata.X)['verdict'],
+            'previous': self.cell_cycle_result(genes=False),
+        }
+
+    def prepare_cell_cycle(
+        self,
+        species: str | None = None,
+        s_column: str | None = None,
+        g2m_column: str | None = None,
+        min_r: float = 0.15,
+        find_genes: bool = True,
+        auto_groups: bool = True,
+        group_columns: list[str] | None = None,
+        resolution: float = 0.1,
+        var_column: str = 'cell_cycle_related',
+        active_cell_indices: list[int] | None = None,
+        seed: int = 0,
+    ) -> tuple[Callable[..., dict[str, Any]], Callable[[dict[str, Any]], dict[str, Any]]]:
+        """Score cells for S and G2/M and flag the genes that follow the scores.
+
+        Reads log-normalized ``.X``. Writes ``obs['S_score']``,
+        ``obs['G2M_score']``, ``obs['phase']`` and, when the file has a
+        ``counts`` layer, ``obs['pct_cell_cycle']`` (percent of a cell's
+        counts in the listed genes, the absolute measure the relative scores
+        cannot give); ``var[var_column]``, True for the listed genes and for
+        every gene that rises with a score; and a record with the gene table
+        in ``uns['skopia_cell_cycle']``. Nothing is regressed out and no gene
+        is removed: Highly Variable Genes leaves the flagged genes out
+        (``exclude_columns``), and PCA and fastMNN inherit that through the
+        HVG column. The method is cryten's (``skopia/cell_cycle.py``).
+
+        Args:
+            species: 'human' or 'mouse' for the shipped lists (Tirosh et al.
+                2016); None guesses it from the gene names.
+            s_column, g2m_column: two boolean .var columns to use as the
+                lists instead.
+            min_r: a gene is flagged when its correlation with either score,
+                within the groups, is above this.
+            find_genes: False writes the scores and flags the listed genes.
+            auto_groups: take the correlation within groups of similar cells,
+                from a clustering made without the genes that follow the
+                scores over all cells.
+            group_columns: label columns the correlation is also taken
+                within (the sample). Crossed with the automatic groups, or
+                used alone when those are off.
+            resolution: Leiden resolution of the automatic grouping.
+            var_column: name of the gene flag.
+            active_cell_indices: score these cells only; the others get NaN
+                scores and the phase ``unassigned``. The gene flag is then
+                what these cells show.
+        """
+        from scipy import sparse  # noqa: PLC0415
+
+        from skopia import cell_cycle as cyc  # noqa: PLC0415
+        from skopia import layer_scale  # noqa: PLC0415
+
+        cell_indices = self._validate_cell_indices(active_cell_indices)
+        scope = np.arange(self.n_cells) if cell_indices is None else np.asarray(cell_indices, dtype=int)
+        min_r, resolution, seed = float(min_r), float(resolution), int(seed)
+        if not 0 < min_r < 1:
+            raise ValueError("The correlation threshold must be between 0 and 1.")
+        if resolution <= 0:
+            raise ValueError("The resolution of the automatic grouping must be positive.")
+        group_columns = [str(c) for c in (group_columns or [])]
+        if len(set(group_columns)) != len(group_columns):
+            raise ValueError("A group column is named twice.")
+        for c in group_columns:
+            if c not in self.adata.obs.columns:
+                raise KeyError(f"Column '{c}' not found in .obs")
+            if self._obs_kind(self.adata.obs[c]) not in self._LABEL_KINDS:
+                raise ValueError(
+                    f"'{c}' is a number column; the groups need a label column. Convert it in the "
+                    ".obs manager first.")
+        if find_genes and not auto_groups and not group_columns:
+            raise ValueError(
+                "The correlation needs groups of similar cells: over all cells, the markers of a cell "
+                "type that divides more than the others are taken for cell-cycle genes. Keep the "
+                "automatic groups on or pick a label column.")
+
+        # Where it goes: never over a column that holds something else.
+        if not isinstance(var_column, str) or not var_column.strip():
+            raise ValueError("The gene flag needs a column name.")
+        var_column = var_column.strip()
+        if var_column in self.adata.var.columns and not pd.api.types.is_bool_dtype(
+                self.adata.var[var_column].dtype):
+            raise ValueError(
+                f".var['{var_column}'] exists and is not a True/False column; choose another name "
+                "for the gene flag.")
+        obs = self.adata.obs
+        if 'phase' in obs.columns:
+            seen = {str(v) for v in pd.unique(obs['phase'].dropna())}
+            if not seen <= set(cyc.PHASES) | {'unassigned'}:
+                raise ValueError(
+                    "obs['phase'] exists and holds other labels than G1, S and G2M; rename it in the "
+                    ".obs manager before scoring the cell cycle, which writes a column of that name.")
+        for c in ('S_score', 'G2M_score', 'pct_cell_cycle'):
+            if c in obs.columns and self._obs_kind(obs[c]) not in ('float', 'integer'):
+                raise ValueError(
+                    f"obs['{c}'] exists and is not a number column; rename it in the .obs manager "
+                    "before scoring the cell cycle, which writes a column of that name.")
+
+        # Which values.
+        verdict = layer_scale.assess_matrix_scale(self.adata.X)['verdict']
+        if verdict in ('raw_counts', 'normalized_linear'):
+            raise ValueError(
+                f"The cell-cycle scores read log-normalized expression and .X holds "
+                f"{layer_scale.SCALE_LABELS[verdict]}. Run Normalize Total and Log1p first.")
+        if verdict in ('z_scored', 'binary', 'empty'):
+            raise ValueError(
+                f"The cell-cycle scores read log-normalized expression and .X is "
+                f"{layer_scale.SCALE_LABELS[verdict]}.")
+        notes: list[str] = []
+        if verdict != 'log_normalized':
+            notes.append(f"Could not confirm that .X is log-normalized "
+                         f"({layer_scale.SCALE_LABELS[verdict]}); it was used as it is.")
+
+        s_mask, g_mask, list_source, species_used = self._cell_cycle_lists(species, s_column, g2m_column)
+        # Snapshot: the job must not see a later edit of the matrix.
+        matrix = self.adata.X[scope]
+        matrix = matrix.copy() if sparse.issparse(matrix) else np.array(matrix)
+        s_det, g_det = cyc.check_lists(matrix, s_mask, g_mask)
+        labels = [self.adata.obs[c].iloc[scope].astype(str).values.copy() for c in group_columns]
+        counts_layer = 'counts' if self._counts_source() == 'counts' else None
+        pct = None
+        if counts_layer is not None:
+            pct = cyc.pct_counts(self.adata.layers[counts_layer][scope], s_mask | g_mask)
+        else:
+            notes.append("No counts layer, so the percent of counts in the listed genes "
+                         "(pct_cell_cycle) was not written.")
+        gene_names = [str(g) for g in self.adata.var_names]
+        n_obs, n_vars = self.n_cells, self.n_genes
+        params: dict[str, Any] = {
+            'species': species_used if list_source != 'columns' else None,
+            's_column': s_column or None, 'g2m_column': g2m_column or None,
+            'min_r': min_r, 'find_genes': bool(find_genes), 'auto_groups': bool(auto_groups),
+            'group_columns': group_columns, 'resolution': resolution,
+            'var_column': var_column, 'seed': seed,
+        }
+
+        def compute_fn(report: Callable[[float, str], None] | None = None) -> dict[str, Any]:
+            return cyc.find_cycle_genes(
+                matrix, s_mask, g_mask, min_r=min_r, find_genes=bool(find_genes),
+                auto_groups=bool(auto_groups), groups=labels or None, resolution=resolution,
+                seed=seed, report=report)
+
+        def apply_fn(result: dict[str, Any]) -> dict[str, Any]:
+            if self.n_cells != n_obs or self.n_genes != n_vars:
+                raise ValueError("The dataset's cells or genes changed while the step ran; run it again.")
+            from datetime import datetime, timezone  # noqa: PLC0415
+
+            whole = len(scope) == n_obs
+            for col in ('S_score', 'G2M_score'):
+                full = np.full(n_obs, np.nan, dtype=np.float64)
+                full[scope] = result[col]
+                self.adata.obs[col] = full
+            phase = np.full(n_obs, 'unassigned', dtype=object)
+            phase[scope] = result['phase']
+            cats = list(cyc.PHASES) + ([] if whole else ['unassigned'])
+            self.adata.obs['phase'] = pd.Categorical(phase, categories=cats)
+            self.adata.uns['phase_colors'] = [self._PHASE_COLORS[c] for c in cats]
+            written = ['S_score', 'G2M_score', 'phase']
+            if pct is not None:
+                full = np.full(n_obs, np.nan, dtype=np.float64)
+                full[scope] = pct
+                self.adata.obs['pct_cell_cycle'] = full
+                written.append('pct_cell_cycle')
+            related = np.asarray(result['related'], dtype=bool)
+            self.adata.var[var_column] = related
+
+            listed = np.asarray(result['listed'], dtype=bool)
+
+            def num(arr: Any, j: int) -> float | None:
+                if arr is None:
+                    return None
+                v = float(arr[j])
+                return round(v, 4) if np.isfinite(v) else None
+
+            def strength(j: int) -> float:
+                if result['r_s'] is None:
+                    return 0.0
+                return float(max(result['r_s'][j], result['r_g2m'][j]))
+
+            idx = sorted(np.flatnonzero(related).tolist(), key=lambda j: (-strength(j), gene_names[j]))
+            genes = [{
+                'gene': gene_names[j],
+                'listed': 'S' if s_mask[j] else 'G2/M' if g_mask[j] else None,
+                'r_s': num(result['r_s'], j), 'r_g2m': num(result['r_g2m'], j),
+                'r_s_all': num(result['r_s_all'], j), 'r_g2m_all': num(result['r_g2m_all'], j),
+            } for j in idx]
+            share = pd.Series(result['phase']).value_counts(normalize=True)
+            hvg_columns = []
+            for col in self.adata.var.columns:
+                name = str(col)
+                if name != 'highly_variable' and not name.startswith('highly_variable__'):
+                    continue
+                if not pd.api.types.is_bool_dtype(self.adata.var[col].dtype):
+                    continue
+                flags = np.asarray(self.adata.var[col].values, dtype=bool)
+                hvg_columns.append({'column': name, 'n_genes': int(flags.sum()),
+                                    'n_related': int((flags & related).sum())})
+            run_notes = list(notes)
+            # The columns a PCA or an integration reads come first; the
+            # per-group ones of a split run are many and long-named.
+            lead = ('highly_variable', 'highly_variable__union', 'highly_variable__intersection')
+            stale = sorted((c for c in hvg_columns if c['n_related'] > 0),
+                           key=lambda c: (c['column'] not in lead, hvg_columns.index(c)))
+            if stale:
+                shown = ', '.join(f"{c['n_related']:,} of the {c['n_genes']:,} in {c['column']}" for c in stale[:3])
+                run_notes.append(
+                    f"Genes selected earlier are cell-cycle related: {shown}"
+                    + (f" and {len(stale) - 3} more column{'s' if len(stale) > 4 else ''}" if len(stale) > 3 else '')
+                    + ". "
+                    "Run Highly Variable Genes again to leave them out; PCA and fastMNN then follow.")
+            summary: dict[str, Any] = {
+                'status': 'completed',
+                'n_cells': int(len(scope)),
+                'species': species_used,
+                'list_source': list_source,
+                'n_s': int(s_det.sum()), 'n_g2m': int(g_det.sum()),
+                'n_listed': int(listed.sum()),
+                'n_found': int((related & ~listed).sum()),
+                'n_related': int(related.sum()),
+                'n_related_all_cells': result['n_related_all_cells'],
+                'n_groups': int(result['n_groups']),
+                'min_r': min_r,
+                'phase_share': {p: float(share.get(p, 0.0)) for p in cyc.PHASES},
+                'r_s_g2m': float(np.corrcoef(result['S_score'], result['G2M_score'])[0, 1])
+                if len(scope) > 2 and np.std(result['S_score']) > 0 and np.std(result['G2M_score']) > 0 else None,
+                'pct_cell_cycle_median': None if pct is None else float(np.median(pct)),
+                'pct_cell_cycle_by': None,
+                'var_column': var_column,
+                'obs_columns': written,
+                'strongest_unlisted': [g['gene'] for g in genes if g['listed'] is None][:15],
+                'hvg_columns': hvg_columns,
+                'genes': genes,
+                'notes': run_notes,
+            }
+            if pct is not None and group_columns:
+                by = pd.Series(pct).groupby(labels[0]).median()
+                summary['pct_cell_cycle_by'] = {
+                    'column': group_columns[0],
+                    'median': {str(k): float(v) for k, v in by.items()},
+                }
+            record = {
+                'created_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+                'params': params,
+                **{key: v for key, v in summary.items() if key != 'status'},
+            }
+            self.adata.uns[CELL_CYCLE_UNS] = json.dumps(record)
+            self._log_action('cell_cycle', params, {
+                key: summary[key] for key in (
+                    'n_cells', 'species', 'list_source', 'n_s', 'n_g2m', 'n_listed', 'n_found',
+                    'n_related', 'n_groups', 'phase_share', 'pct_cell_cycle_median', 'var_column',
+                    'obs_columns')
             }, subset=cell_indices)
             return summary
 
