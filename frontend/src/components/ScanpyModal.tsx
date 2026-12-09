@@ -12,7 +12,7 @@ import { FilterGenesQcPanel, FilterGenesDistributions } from './FilterGenesQcPan
 import { HvgPreviewPanel } from './HvgPreviewPanel'
 import { hvgPreviewBody, type HvgPreview } from '../lib/hvgPreview'
 import { geneColumnsAfterRefresh, resolveGeneSubset } from '../lib/geneSubset'
-import { CELL_CYCLE_VAR, excludeColumnsAfterRefresh } from '../lib/cellCycle'
+import { CELL_CYCLE_VAR, excludeColumnsAfterRefresh, hvgExcludedText } from '../lib/cellCycle'
 import { percentOfCells } from '../lib/percentOfCells'
 import { DEFAULT_EXCLUDE_GENE_PATTERNS, excludeGenePatternsFor } from '../lib/excludeGenes'
 import { EMPTY_SELECTION, excludeGenesBody, type GeneTypeSelection } from '../lib/geneTypes'
@@ -1979,6 +1979,13 @@ export default function ScanpyModal() {
       ) {
         useStore.getState().setPcaSubsets([])
         message = `${message} — ${MESSAGES.pcaLoadings.clearedToast(data.cleared_subsets.length)}`
+      }
+
+      // Any HVG run (pooled or per group) says what it left out, so an
+      // exclusion that was preselected is never silent.
+      if (selectedFunction === 'highly_variable_genes' && typeof data.n_genes_excluded === 'number'
+          && excludeColumns.length > 0) {
+        message = `${message}${message.endsWith('.') ? '' : '.'} ${hvgExcludedText(data.n_genes_excluded, excludeColumns)}`
       }
 
       setResult({ success: true, message })

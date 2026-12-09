@@ -203,3 +203,36 @@ Open items, none blocking:
   (`/api/scanpy/cell_pca_variance` answers 400, which the modal ignores).
 - A gene set from the Gene Panel cannot be picked in the dialog; only
   boolean `.var` columns or every gene (the API takes a list).
+
+## Found while building the Cell cycle step (2026-12-09)
+
+Open items, none blocking:
+
+- **Named subsets are not scoped.** The step takes the ad-hoc cell mask and
+  writes the dataset's own columns (`S_score`, `G2M_score`, `phase`,
+  `pct_cell_cycle`, `cell_cycle_related`), also when a saved subset is
+  active. A subset's own scores and gene flag would need suffixed keys and a
+  step in the subset registry, as HVG has.
+- **Some cycle signal stays after the exclusion.** On three hindlimb samples
+  the share of neighbors in the cell's own phase fell from 0.82 to 0.53; cell
+  type and sample composition alone would give about 0.40, and flagging 2,802
+  genes (threshold 0.05) reached only 0.49. Where the rest comes from was not
+  worked out. Candidates: genes that follow the cycle only in some cell
+  types, and the control genes of the scores.
+- **Cell types after the exclusion were not checked.** No dataset at hand has
+  cell type labels made without the cycle genes; a labeled atlas with a
+  proliferating compartment would do.
+- **The integrated components cannot be inspected.** fastMNN discards its
+  rotation, and the loadings viewer and the drop-components tool read the
+  plain PCA only. Storing the rotation (`varm['PCs_fastmnn']`) and the
+  per-component variance before and after correction would let both read an
+  integrated embedding. Dropping components did less than leaving genes out
+  in the one comparison made, so this is a diagnostic, not a remedy.
+- **PCA with an explicit Gene Subset does not exclude.** The exclusion lives
+  in Highly Variable Genes; a PCA or an integration told to use another gene
+  column, or every gene, takes the flagged genes with it.
+- **A wrong species still finds genes.** On mouse data the human lists
+  matched 43 S and 52 G2/M genes, so nothing warns about the choice.
+- **The marker counts are not touched.** cryten also keeps the flagged genes
+  out of its marker counts; Skopia's marker genes and differential
+  expression still report them.

@@ -193,3 +193,9 @@ export function excludeColumnsAfterRefresh(selected: string[], available: string
   if (!touched) return available.includes(CELL_CYCLE_VAR) ? [CELL_CYCLE_VAR] : []
   return selected.filter((c) => available.includes(c))
 }
+
+/** What an HVG run left out, for its result line. */
+export function hvgExcludedText(nExcluded: number, columns: string[]): string {
+  return `${nExcluded.toLocaleString()} gene${nExcluded === 1 ? '' : 's'} in ${columns.join(' or ')} `
+    + `${nExcluded === 1 ? 'was' : 'were'} left out of the candidates.`
+}

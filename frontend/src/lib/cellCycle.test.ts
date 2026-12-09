@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   CELL_CYCLE_VAR, cellCycleBlocker, cellCycleRequest, cellCycleSummaryLines, excludeColumnsAfterRefresh,
-  geneTableTsv, listSourceText, listsRequest, toggleColumn,
+  geneTableTsv, hvgExcludedText, listSourceText, listsRequest, toggleColumn,
   type CellCycleForm, type CellCyclePlan, type CellCycleSummary,
 } from './cellCycle'
 
@@ -136,5 +136,13 @@ describe('excludeColumnsAfterRefresh', () => {
   it('is idempotent', () => {
     const once = excludeColumnsAfterRefresh([], [CELL_CYCLE_VAR], false)
     expect(excludeColumnsAfterRefresh(once, [CELL_CYCLE_VAR], false)).toEqual(once)
+  })
+})
+
+describe('hvgExcludedText', () => {
+  it('names the count and the columns', () => {
+    expect(hvgExcludedText(614, ['cell_cycle_related'])).toBe('614 genes in cell_cycle_related were left out of the candidates.')
+    expect(hvgExcludedText(1, ['a', 'b'])).toBe('1 gene in a or b was left out of the candidates.')
+    expect(hvgExcludedText(1234, ['a'])).toMatch(/^1,234 genes/)
   })
 })

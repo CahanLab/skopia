@@ -12319,12 +12319,17 @@ class DataAdaptor:
                 hvg_columns.append({'column': name, 'n_genes': int(flags.sum()),
                                     'n_related': int((flags & related).sum())})
             run_notes = list(notes)
-            stale = [c for c in hvg_columns if c['n_related'] > 0]
+            # The columns a PCA or an integration reads come first; the
+            # per-group ones of a split run are many and long-named.
+            lead = ('highly_variable', 'highly_variable__union', 'highly_variable__intersection')
+            stale = sorted((c for c in hvg_columns if c['n_related'] > 0),
+                           key=lambda c: (c['column'] not in lead, hvg_columns.index(c)))
             if stale:
-                shown = ', '.join(f"{c['n_related']:,} of the {c['n_genes']:,} in {c['column']}" for c in stale[:4])
+                shown = ', '.join(f"{c['n_related']:,} of the {c['n_genes']:,} in {c['column']}" for c in stale[:3])
                 run_notes.append(
                     f"Genes selected earlier are cell-cycle related: {shown}"
-                    + (f" and {len(stale) - 4} more columns" if len(stale) > 4 else '') + ". "
+                    + (f" and {len(stale) - 3} more column{'s' if len(stale) > 4 else ''}" if len(stale) > 3 else '')
+                    + ". "
                     "Run Highly Variable Genes again to leave them out; PCA and fastMNN then follow.")
             summary: dict[str, Any] = {
                 'status': 'completed',

@@ -42,6 +42,7 @@ hide:
 ### Clusters and cell types
 
 - [Normalize, cluster and embed](guide/analyze/cell-analysis.md)
+- [Keep the cell cycle out of feature selection](guide/analyze/cell-cycle.md)
 - [Integrate samples or the stages of a time course](guide/analyze/integration.md)
 - [Find the marker genes of each cluster](guide/analyze/differential-expression.md)
 - [Classify cells against a reference atlas](guide/analyze/cell-typing.md)
