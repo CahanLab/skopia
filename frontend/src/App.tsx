@@ -63,6 +63,8 @@ import { NewSessionDialog, ClearGeneSetsDialog } from './components/SessionDialo
 import { LayerScaleBadge, layerOptionLabel, type LayerInfo } from './components/LayerScaleInfo'
 import { MESSAGES } from './messages'
 import { buildCrumbs } from './lib/pathCrumbs'
+import { filterEntries, folderText, limitsText, readSearchSubfolders, writeSearchSubfolders } from './lib/fileSearch'
+import { useSubfolderSearch } from './hooks/useSubfolderSearch'
 import { isDiffmapKey, diffmapAxisLabel } from './lib/diffusion'
 import { assertJsonResponse } from './lib/foreignServer'
 import { numericExtent } from './lib/numericExtent'
@@ -836,6 +838,8 @@ export default function App() {
   const [browseLoading, setBrowseLoading] = useState(false)
   const [browseShortcuts, setBrowseShortcuts] = useState<{ name: string; path: string }[]>([])
   const [browseFilter, setBrowseFilter] = useState('')
+  // Search below the folder shown, not only in it; remembered (lib/fileSearch).
+  const [searchSubfolders, setSearchSubfolders] = useState(readSearchSubfolders)
   // The elided middle of a deep path, opened on demand. Reset on navigation —
   // an expansion belongs to the path it was opened on.
   const [crumbsExpanded, setCrumbsExpanded] = useState(false)
@@ -1228,14 +1232,15 @@ export default function App() {
     browseDirectory()
   }, [browseDirectory])
 
-  // What the filter box leaves standing. Substring rather than prefix, because
-  // dataset filenames carry their identity in the middle: a date, a stage, a
-  // sample id.
-  const visibleBrowseEntries = useMemo(() => {
-    const needle = browseFilter.trim().toLowerCase()
-    if (!needle) return browseEntries
-    return browseEntries.filter((e) => e.name.toLowerCase().includes(needle))
-  }, [browseEntries, browseFilter])
+  // What the filter box leaves standing. Words anywhere in the name rather
+  // than a prefix, because dataset filenames carry their identity in the
+  // middle: a date, a stage, a sample id. With *Search subfolders* the same
+  // words are looked for below this folder too.
+  const subfolderSearch = useSubfolderSearch<{ name: string; type: string; path: string; size?: number }>(
+    browseCurrent, browseFilter, 'data', isLoadModalOpen && searchSubfolders)
+  const visibleBrowseEntries = useMemo(
+    () => (subfolderSearch.active ? subfolderSearch.response?.results ?? [] : filterEntries(browseEntries, browseFilter)),
+    [browseEntries, browseFilter, subfolderSearch.active, subfolderSearch.response])
 
   const handleCombineDatasets = useCallback(async () => {
     if (combineFiles.length < 2) return
@@ -2643,18 +2648,28 @@ export default function App() {
                 })()}
 
                 {/* Filter. The fastest way to a file you can already see the
-                    folder of is to type three letters of its name. */}
-                <input
-                  type="text"
-                  value={browseFilter}
-                  onChange={(e) => setBrowseFilter(e.target.value)}
-                  placeholder="Filter this folder"
-                  style={{
-                    marginBottom: '6px', padding: '5px 8px', fontSize: '12px',
-                    backgroundColor: '#1a1a2e', color: '#eee',
-                    border: '1px solid #0f3460', borderRadius: '4px', outline: 'none',
-                  }}
-                />
+                    folder of is to type three letters of its name; with
+                    Search subfolders, a file whose folder you forgot. */}
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '6px' }}>
+                  <input
+                    type="text"
+                    value={browseFilter}
+                    onChange={(e) => setBrowseFilter(e.target.value)}
+                    placeholder={searchSubfolders ? 'Search this folder and below' : 'Filter this folder'}
+                    data-browse-filter
+                    style={{
+                      flex: 1, minWidth: 0, padding: '5px 8px', fontSize: '12px',
+                      backgroundColor: '#1a1a2e', color: '#eee',
+                      border: '1px solid #0f3460', borderRadius: '4px', outline: 'none',
+                    }}
+                  />
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11px', color: '#aaa', whiteSpace: 'nowrap', cursor: 'pointer' }}
+                         title="Also look in the folders below this one (up to 8 levels, 3 seconds)">
+                    <input type="checkbox" checked={searchSubfolders} data-browse-subfolders
+                           onChange={(e) => { setSearchSubfolders(e.target.checked); writeSearchSubfolders(e.target.checked) }} />
+                    Search subfolders
+                  </label>
+                </div>
 
                 {/* File/directory list */}
                 <div style={{
@@ -2666,13 +2681,17 @@ export default function App() {
                   border: '1px solid #1a1a2e',
                   borderRadius: '4px',
                 }}>
-                  {browseLoading ? (
-                    <div style={{ padding: '20px', textAlign: 'center', color: '#888', fontSize: '12px' }}>Loading...</div>
+                  {browseLoading || (subfolderSearch.active && subfolderSearch.loading && !subfolderSearch.response) ? (
+                    <div style={{ padding: '20px', textAlign: 'center', color: '#888', fontSize: '12px' }}>{browseLoading ? 'Loading...' : 'Searching…'}</div>
+                  ) : subfolderSearch.active && subfolderSearch.error ? (
+                    <div style={{ padding: '20px', textAlign: 'center', color: '#e94560', fontSize: '12px' }}>{subfolderSearch.error}</div>
                   ) : visibleBrowseEntries.length === 0 ? (
                     <div style={{ padding: '20px', textAlign: 'center', color: '#666', fontSize: '12px' }}>
-                      {browseFilter
-                        ? `Nothing here matches “${browseFilter}”`
-                        : 'No folders or data files here'}
+                      {subfolderSearch.active
+                        ? `Nothing in or below this folder matches “${browseFilter}”`
+                        : browseFilter
+                          ? `Nothing here matches “${browseFilter}”`
+                          : 'No folders or data files here'}
                     </div>
                   ) : (
                     visibleBrowseEntries.map((entry) => (
@@ -2721,7 +2740,15 @@ export default function App() {
                       >
                         <span style={{ display: 'flex', alignItems: 'center', gap: '6px', overflow: 'hidden' }}>
                           <span style={{ flexShrink: 0 }}>{entry.type === 'directory' ? '\uD83D\uDCC1' : (entry.type === '10x_mtx' || entry.type === '10x_mtx_trio') ? '\uD83D\uDDC2\uFE0F' : '\uD83D\uDCC4'}</span>
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{entry.name}</span>
+                          <span style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{entry.name}</span>
+                            {'folder' in entry && (
+                              <span style={{ fontSize: '10px', color: '#777', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                                    title={(entry as { folder: string }).folder}>
+                                {folderText((entry as { folder: string }).folder)}
+                              </span>
+                            )}
+                          </span>
                         </span>
                         {entry.type === 'file' && entry.size != null && (
                           <span style={{ fontSize: '11px', color: '#666', flexShrink: 0, marginLeft: '8px' }}>
@@ -2736,6 +2763,11 @@ export default function App() {
                     ))
                   )}
                 </div>
+                {subfolderSearch.active && subfolderSearch.response && limitsText(subfolderSearch.response.limits_hit, subfolderSearch.response.limits) && (
+                  <div style={{ fontSize: '10px', color: '#e9a23b', marginTop: '4px' }} data-browse-limits>
+                    {limitsText(subfolderSearch.response.limits_hit, subfolderSearch.response.limits)}
+                  </div>
+                )}
               </div>
             </div>
 

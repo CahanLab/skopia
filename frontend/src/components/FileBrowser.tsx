@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { assertJsonResponse } from '../lib/foreignServer'
+import { filterEntries, folderText, limitsText, readSearchSubfolders, writeSearchSubfolders } from '../lib/fileSearch'
+import { useSubfolderSearch } from '../hooks/useSubfolderSearch'
 
 /**
  * Pick a server-side file by browsing the filesystem.
@@ -65,6 +67,8 @@ export default function FileBrowser({
   const [current, setCurrent] = useState<string | null>(null)
   const [shortcuts, setShortcuts] = useState<{ name: string; path: string }[]>([])
   const [loading, setLoading] = useState(false)
+  const [filter, setFilter] = useState('')
+  const [searchSubfolders, setSearchSubfolders] = useState(readSearchSubfolders)
   const lastDir = useRef<string | null>(localStorage.getItem(lastDirKey(kind)))
   // Held in a ref so a caller passing an inline callback doesn't restart
   // navigation on every render.
@@ -86,6 +90,8 @@ export default function FileBrowser({
       const data = await resp.json()
       setEntries(data.entries)
       setCurrent(data.current)
+      // A filter describes the folder you were in.
+      setFilter('')
       if (data.shortcuts) setShortcuts(data.shortcuts)
       lastDir.current = data.current
       localStorage.setItem(lastDirKey(kind), data.current)
@@ -110,6 +116,11 @@ export default function FileBrowser({
   useEffect(() => { browse() }, [browse])
 
   const crumbs = (current ?? '').split('/').filter(Boolean)
+  const search = useSubfolderSearch<BrowseEntry>(current, filter, kind, searchSubfolders)
+  const shown: (BrowseEntry & { folder?: string })[] = useMemo(
+    () => (search.active ? search.response?.results ?? [] : filterEntries(entries, filter)),
+    [search.active, search.response, entries, filter])
+  const limitsNote = search.active && search.response ? limitsText(search.response.limits_hit, search.response.limits) : ''
 
   return (
     <div style={{ display: 'flex', gap: 10, minHeight: 0 }}>
@@ -147,22 +158,53 @@ export default function FileBrowser({
           ))}
         </div>
 
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <input
+            type="text" value={filter} onChange={(e) => setFilter(e.target.value)} data-browse-filter
+            placeholder={searchSubfolders ? 'Search this folder and below' : 'Filter this folder'}
+            style={{
+              flex: 1, minWidth: 0, padding: '4px 7px', fontSize: 11, backgroundColor: '#1a1a2e', color: '#eee',
+              border: '1px solid #0f3460', borderRadius: 4, outline: 'none',
+            }}
+          />
+          <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10.5, color: '#aaa', whiteSpace: 'nowrap', cursor: 'pointer' }}
+                 title="Also look in the folders below this one (up to 8 levels, 3 seconds)">
+            <input type="checkbox" checked={searchSubfolders} data-browse-subfolders
+                   onChange={(e) => { setSearchSubfolders(e.target.checked); writeSearchSubfolders(e.target.checked) }} />
+            Search subfolders
+          </label>
+        </div>
+
         <div style={{
           height, overflowY: 'auto', backgroundColor: '#0d1b30',
           border: '1px solid #1a1a2e', borderRadius: 4,
         }}>
-          {loading ? (
-            <div style={centeredNote}>Loading…</div>
-          ) : entries.length === 0 ? (
-            <div style={{ ...centeredNote, color: '#666' }}>{emptyMessage}</div>
+          {loading || (search.active && search.loading && !search.response) ? (
+            <div style={centeredNote}>{loading ? 'Loading…' : 'Searching…'}</div>
+          ) : search.active && search.error ? (
+            <div style={{ ...centeredNote, color: '#e94560' }}>{search.error}</div>
+          ) : shown.length === 0 ? (
+            <div style={{ ...centeredNote, color: '#666' }}>
+              {search.active ? `Nothing in or below this folder matches “${filter}”` : filter ? `Nothing here matches “${filter}”` : emptyMessage}
+            </div>
           ) : (
-            entries.map((entry) => {
+            shown.map((entry) => {
               const isDir = entry.type === 'directory'
               const isSelected = entry.path === selectedPath
               return (
                 <div
                   key={entry.path}
-                  onClick={() => (isDir ? browse(entry.path) : onSelect(entry.path))}
+                  onClick={() => {
+                    if (isDir) { browse(entry.path); return }
+                    // A hit in a subfolder opens that folder first, so what is
+                    // shown is where the choice lives (a save picker's
+                    // overwrite warning reads the folder shown).
+                    if (entry.folder) {
+                      browse(entry.path.slice(0, entry.path.lastIndexOf('/')) || '/').then(() => onSelect(entry.path))
+                      return
+                    }
+                    onSelect(entry.path)
+                  }}
                   style={{
                     padding: '4px 9px', fontSize: 12, cursor: 'pointer',
                     color: isDir ? '#aaa' : '#e94560',
@@ -179,8 +221,15 @@ export default function FileBrowser({
                 >
                   <span style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden' }}>
                     <span style={{ flexShrink: 0 }}>{isDir ? '📁' : '📄'}</span>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {entry.name}
+                    <span style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {entry.name}
+                      </span>
+                      {entry.folder !== undefined && (
+                        <span style={{ fontSize: 10, color: '#777', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={entry.folder}>
+                          {folderText(entry.folder)}
+                        </span>
+                      )}
                     </span>
                   </span>
                   {entry.size != null && (
@@ -193,6 +242,7 @@ export default function FileBrowser({
             })
           )}
         </div>
+        {limitsNote && <div style={{ fontSize: 10, color: '#e9a23b' }} data-browse-limits>{limitsNote}</div>}
       </div>
     </div>
   )

@@ -77,7 +77,7 @@ Keys are `snake_case`. Dialog parameters sit under the dialog's section and, for
 | `marker_genes` | Marker genes: genes per group shown (`top_n`), rows kept per group in a stored run (`store_top_n`), filters |
 | `diff_exp` | Differential expression: test, correction, filters |
 | `enrichment` | Overlap (ORA) and GSEA: set size limits, permutations, cutoffs |
-| `figures` | Display defaults for new figures, per kind (`enrichment_heatmap`, `enrichment_network`, `composition_barplot`, `expression_heatmap`, `expression_dotplot`, `cnv_heatmap`, `embedding_panels`) |
+| `figures` | Display defaults for new figures, per kind (`enrichment_heatmap`, `enrichment_network`, `composition_barplot`, `expression_heatmap`, `expression_dotplot`, `cnv_plot`, `embedding_panels`) |
 | `cluster_gene_sets` | Cluster gene sets |
 | `heatmap` | Expression heatmap: cell and gene ordering, bins, marker rows |
 | `contour` | Contour (grid resolution and smoothing are suggested per dataset instead) |

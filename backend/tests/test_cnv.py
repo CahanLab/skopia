@@ -263,12 +263,21 @@ def test_clone_summary():
             assert v is None or np.isfinite(v)
 
 
-# ---------- heatmap ----------
+# ---------- plot data (heatmap rows, line means) ----------
 
-def test_heatmap_data_bins_rows_within_groups_and_orders_by_score():
+ORDER = ['normal', 'A', 'B', 'C']
+
+
+def _plot(M, levels, **kw):
+    args = dict(group_order='cnv_score', row_mode='cells', max_rows=40, vmax=None)
+    args.update(kw)
+    _, _, chromosomes = _matrix()
+    return cnv.plot_data(M, levels=levels, chromosomes=chromosomes, **args)
+
+
+def test_plot_data_bins_rows_within_groups_and_orders_by_score():
     M, labels, chromosomes = _matrix()
-    out = cnv.heatmap_data(M, groups=labels, group_order='cnv_score', row_mode='cells', max_rows=40,
-                           vmax=None, chromosomes=chromosomes)
+    out = _plot(M, [(labels, ORDER)])
     assert len(out['matrix']) <= 40 and len(out['matrix']) == len(out['row_groups']) == len(out['row_labels'])
     # Every group present, quietest first, rows contiguous per group.
     seen = list(dict.fromkeys(out['row_groups']))
@@ -276,26 +285,85 @@ def test_heatmap_data_bins_rows_within_groups_and_orders_by_score():
     assert out['column_groups'] == chromosomes
     assert out['n_cells'] == labels.size and out['vmax'] > 0
     assert all(np.isfinite(v) for row in out['matrix'] for v in row)
-    grouped = cnv.heatmap_data(M, groups=labels, group_order='category', row_mode='groups', max_rows=40,
-                               vmax=1.0, chromosomes=chromosomes)
-    assert grouped['row_labels'] == sorted(GROUPS) and grouped['vmax'] == 1.0
-    assert grouped['row_groups'] == sorted(GROUPS)
+    assert sum(out['row_n_cells']) == labels.size
+    assert [g['n_cells'] for g in out['groups']] == [GROUPS[g['levels'][0]] for g in out['groups']]
 
 
-def test_heatmap_data_without_groups_and_with_nan_rows():
-    M, labels, chromosomes = _matrix()
+def test_plot_data_category_order_is_the_given_level_order_not_a_text_sort():
+    # The bug this replaces: names were sorted as text, so clone_10 came
+    # before clone_2 and leiden 10 before 2.
+    M, labels, _ = _matrix()
+    renamed = np.array([{'normal': 'c2', 'A': 'c10', 'B': 'c1', 'C': 'c3'}[x] for x in labels], dtype=object)
+    out = _plot(M, [(renamed, ['c1', 'c2', 'c3', 'c10'])], group_order='category', row_mode='groups', vmax=1.0)
+    assert out['row_groups'] == ['c1', 'c2', 'c3', 'c10']
+    assert out['row_levels'] == [['c1'], ['c2'], ['c3'], ['c10']] and out['vmax'] == 1.0
+
+
+def test_plot_data_nests_the_second_level_inside_the_first():
+    M, labels, _ = _matrix()
+    batch = np.array(['x', 'y'] * (labels.size // 2), dtype=object)
+    out = _plot(M, [(batch, ['x', 'y']), (labels, ORDER)], row_mode='groups')
+    outer = [lv[0] for lv in out['row_levels']]
+    assert outer in (['x'] * 4 + ['y'] * 4, ['y'] * 4 + ['x'] * 4)
+    # Inner groups by their own burden within each outer group: normal first.
+    assert out['row_levels'][0][1] == 'normal' and out['row_levels'][4][1] == 'normal'
+    by_category = _plot(M, [(batch, ['x', 'y']), (labels, ORDER)], row_mode='groups', group_order='category')
+    assert by_category['row_levels'] == [[b, g] for b in ['x', 'y'] for g in ORDER]
+    assert out['row_groups'][1] == ' | '.join(out['row_levels'][1])
+    assert sum(out['row_n_cells']) == labels.size
+    # Bins stay inside one combination.
+    cells = _plot(M, [(batch, ['x', 'y']), (labels, ORDER)], max_rows=24)
+    for lv, label in zip(cells['row_levels'], cells['row_groups']):
+        assert label == ' | '.join(lv)
+
+
+def test_plot_data_orders_outer_groups_by_their_mean_burden():
+    M, labels, _ = _matrix()
+    health = np.where(labels == 'normal', 'healthy', 'tumor').astype(object)
+    by_score = _plot(M, [(health, ['tumor', 'healthy'])], row_mode='groups')
+    assert by_score['row_groups'] == ['healthy', 'tumor']
+    by_category = _plot(M, [(health, ['tumor', 'healthy'])], row_mode='groups', group_order='category')
+    assert by_category['row_groups'] == ['tumor', 'healthy']
+
+
+def test_plot_data_leaves_out_combinations_without_cells():
+    M, labels, _ = _matrix()
+    side = np.where(np.isin(labels, ['normal', 'A']), 'left', 'right').astype(object)
+    out = _plot(M, [(side, ['left', 'right']), (labels, ORDER)], row_mode='groups')
+    assert sorted(map(tuple, out['row_levels'])) == sorted(
+        [('left', 'normal'), ('left', 'A'), ('right', 'B'), ('right', 'C')])
+
+
+def test_plot_data_without_levels_and_with_nan_rows():
+    M, labels, _ = _matrix()
     M = M.copy(); M[:5] = np.nan
-    out = cnv.heatmap_data(M, groups=None, group_order='cnv_score', row_mode='cells', max_rows=30,
-                           vmax=None, chromosomes=chromosomes)
+    out = _plot(M, None, max_rows=30)
     assert out['n_cells'] == labels.size - 5
-    assert all(g is None for g in out['row_groups'])
+    assert all(g is None for g in out['row_groups']) and all(lv == [] for lv in out['row_levels'])
     assert len(out['matrix']) <= 30
+    one = _plot(M, [], row_mode='groups')
+    assert len(one['matrix']) == 1 and one['row_labels'] == ['all cells'] and one['row_n_cells'] == [labels.size - 5]
 
 
-def test_heatmap_data_every_group_gets_a_row():
-    M, labels, chromosomes = _matrix()
-    out = cnv.heatmap_data(M, groups=labels, group_order='category', row_mode='cells', max_rows=4,
-                           vmax=None, chromosomes=chromosomes)
+def test_plot_data_leaves_out_groups_under_min_cells_and_lists_them():
+    M, labels, _ = _matrix()
+    stray = labels.copy()
+    stray[:3] = 'A'  # three normal cells called A
+    side = np.where(np.arange(labels.size) < 3, 'odd', 'main').astype(object)
+    out = _plot(M, [(side, ['main', 'odd']), (stray, ORDER)], row_mode='groups', min_cells=10)
+    assert ('odd', 'A') not in map(tuple, out['row_levels'])
+    assert out['dropped_groups'] == [{'name': 'odd | A', 'levels': ['odd', 'A'], 'n_cells': 3}]
+    assert out['n_cells'] == labels.size - 3 and sum(out['row_n_cells']) == labels.size - 3
+    every = _plot(M, [(side, ['main', 'odd']), (stray, ORDER)], row_mode='groups', min_cells=1)
+    assert every['dropped_groups'] == [] and ('odd', 'A') in map(tuple, every['row_levels'])
+    # All cells as one group is never left out.
+    alone = _plot(M[:4], None, row_mode='groups', min_cells=10)
+    assert len(alone['matrix']) == 1 and alone['dropped_groups'] == []
+
+
+def test_plot_data_every_group_gets_a_row():
+    M, labels, _ = _matrix()
+    out = _plot(M, [(labels, ORDER)], group_order='category', max_rows=4)
     assert sorted(set(out['row_groups'])) == sorted(GROUPS)
 
 

@@ -1,5 +1,5 @@
 """The adaptor side of CNV inference: validation, snapshot, write-back, record,
-the cnv_heatmap figure kind, and the routes.
+the cnv_plot figure kind (once cnv_heatmap), and the routes.
 
 Same synthetic tumor as test_cnv.py, with positions carried in .var so no
 shipped table is needed. ``normal`` cells are the reference; ``A``, ``B``
@@ -253,44 +253,160 @@ def test_the_record_step_and_its_notebook_code():
 
 # ---------- figure kind ----------
 
-def test_cnv_heatmap_figure_create_and_data():
+PLOT_DEFAULTS = {'plot_type': 'heatmap', 'genome_axis': 'x', 'group_by': None, 'nest_clones': True,
+                 'min_cells': 10, 'row_mode': 'cells', 'max_rows': 400, 'group_order': 'cnv_score', 'vmax': None, 'colormap': 'rdbu'}
+
+
+def test_cnv_plot_figure_create_and_data():
     a = _adaptor()
     _run(a)
-    rec = a.create_figure('cnv_heatmap', inputs={'key': 'cnv', 'obs_column': 'cnv_clone'})
-    assert rec['kind'] == 'cnv_heatmap'
-    assert rec['params'] == {'row_mode': 'cells', 'max_rows': 400, 'group_order': 'cnv_score', 'vmax': None,
-                             'colormap': 'rdbu'}
+    rec = a.create_figure('cnv_plot', inputs={'key': 'cnv'})
+    assert rec['kind'] == 'cnv_plot' and rec['title'] == 'CNV plot: cnv'
+    assert rec['params'] == PLOT_DEFAULTS
     data = a.figure_data(rec['id'])
-    assert data['kind'] == 'cnv_heatmap' and data['figure_id'] == rec['id']
+    assert data['kind'] == 'cnv_plot' and data['figure_id'] == rec['id']
+    assert data['plot_type'] == 'heatmap' and data['genome_axis'] == 'x'
     assert len(data['matrix']) <= 400 and data['n_cells'] == N_CELLS
     assert [c['name'] for c in data['column_groups']] == [f'chr{i}' for i in range(1, 7)]
+    # No group chosen: the clones alone, because the run called them.
+    assert data['clone_column'] == 'cnv_clone'
+    assert [lv['column'] for lv in data['levels']] == ['cnv_clone']
     assert data['row_groups'][0] == 'clone_1' and data['vmax'] > 0
+    clone_colors = dict(zip(a.adata.obs['cnv_clone'].cat.categories, a.adata.uns['cnv_clone_colors']))
+    assert data['levels'][0]['colors'] == {k: clone_colors[k] for k in data['levels'][0]['labels']}
+    assert {'group', 'batch', 'cnv_clone'} <= set(data['label_columns'])
+    assert 'cnv_score' not in data['label_columns']
     grouped = a.figure_data(rec['id'], params_override={'row_mode': 'groups', 'vmax': 0.5})
     assert len(grouped['matrix']) == len(a.adata.obs['cnv_clone'].cat.categories) and grouped['vmax'] == 0.5
-    # Ungrouped, and scoped to a selection.
-    rec2 = a.create_figure('cnv_heatmap', inputs={'key': 'cnv', 'obs_column': None, 'cell_indices': list(range(50))})
-    d2 = a.figure_data(rec2['id'])
-    assert d2['n_cells'] == 50 and all(g is None for g in d2['row_groups'])
+    # Scoped to a selection.
+    rec2 = a.create_figure('cnv_plot', inputs={'key': 'cnv', 'cell_indices': list(range(50))})
+    assert a.figure_data(rec2['id'])['n_cells'] == 50
     json.dumps(data)
 
 
-def test_cnv_heatmap_figure_validation_and_missing_inputs():
+def test_cnv_plot_nests_clones_inside_the_chosen_group():
+    a = _adaptor()
+    _run(a)
+    a.adata.uns['group_colors'] = ['#111111', '#222222', '#333333', '#444444']
+    rec = a.create_figure('cnv_plot', inputs={'key': 'cnv'}, params={'group_by': 'group', 'row_mode': 'groups'})
+    data = a.figure_data(rec['id'])
+    assert [lv['column'] for lv in data['levels']] == ['group', 'cnv_clone']
+    assert all(len(lv) == 2 for lv in data['row_levels'])
+    outer = [lv[0] for lv in data['row_levels']]
+    assert outer == sorted(outer, key=outer.index)  # each group's rows contiguous
+    assert sum(g['n_cells'] for g in data['groups'] + data['dropped_groups']) == N_CELLS
+    by_cat = dict(zip(a.adata.obs['group'].cat.categories, a.adata.uns['group_colors']))
+    assert data['levels'][0]['colors'] == {k: by_cat[k] for k in data['levels'][0]['labels']}
+    # Off, or grouping by the clones themselves: one level.
+    flat = a.figure_data(rec['id'], params_override={'nest_clones': False})
+    assert [lv['column'] for lv in flat['levels']] == ['group']
+    by_clone = a.figure_data(rec['id'], params_override={'group_by': 'cnv_clone'})
+    assert [lv['column'] for lv in by_clone['levels']] == ['cnv_clone']
+    none = a.figure_data(rec['id'], params_override={'group_by': None, 'nest_clones': False})
+    assert none['levels'] == [] and none['row_labels'] == ['all cells']
+
+
+def test_cnv_plot_category_order_is_the_column_order():
+    a = _adaptor()
+    _run(a, cluster='none')
+    a.adata.obs['group'] = a.adata.obs['group'].cat.reorder_categories(['normal', 'C', 'B', 'A'])
+    rec = a.create_figure('cnv_plot', inputs={'key': 'cnv'},
+                          params={'group_by': 'group', 'group_order': 'category', 'row_mode': 'groups'})
+    data = a.figure_data(rec['id'])
+    assert data['clone_column'] is None
+    assert data['row_groups'] == ['normal', 'C', 'B', 'A']
+
+
+def test_cnv_plot_lines_are_one_mean_per_group_and_echo_the_orientation():
+    a = _adaptor()
+    _run(a)
+    rec = a.create_figure('cnv_plot', inputs={'key': 'cnv'},
+                          params={'plot_type': 'lines', 'genome_axis': 'y', 'group_by': 'group'})
+    data = a.figure_data(rec['id'])
+    assert data['plot_type'] == 'lines' and data['genome_axis'] == 'y'
+    # A heatmap's colour limit may saturate; a line clipped flat hides its height.
+    peak = max(abs(v) for row in data['matrix'] for v in row)
+    assert data['vmax'] >= peak
+    heat = a.figure_data(rec['id'], params_override={'plot_type': 'heatmap', 'row_mode': 'groups'})
+    assert heat['vmax'] < peak
+    # Stray cells a clone shares with another group are left out, and named.
+    assert all(g['n_cells'] >= 10 for g in data['groups'])
+    assert all(g['n_cells'] < 10 for g in data['dropped_groups'])
+    assert sum(g['n_cells'] for g in data['groups'] + data['dropped_groups']) == N_CELLS
+    # row_mode stays 'cells' in the record, but a line is a group mean.
+    assert len(data['matrix']) == len(data['groups']) == len(set(map(tuple, data['row_levels'])))
+
+
+def test_cnv_plot_validation_and_missing_inputs():
     a = _adaptor()
     with pytest.raises(ValueError, match='key'):
-        a.create_figure('cnv_heatmap', inputs={'key': 'cnv'})
+        a.create_figure('cnv_plot', inputs={'key': 'cnv'})
     _run(a)
-    with pytest.raises(ValueError, match='obs_column'):
-        a.create_figure('cnv_heatmap', inputs={'key': 'cnv', 'obs_column': 'nope'})
-    with pytest.raises(ValueError, match='row_mode'):
-        a.create_figure('cnv_heatmap', inputs={'key': 'cnv'}, params={'row_mode': 'sideways'})
-    rec = a.create_figure('cnv_heatmap', inputs={'key': 'cnv', 'obs_column': 'group'})
+    for bad, match in [({'row_mode': 'sideways'}, 'row_mode'), ({'plot_type': 'pie'}, 'plot_type'),
+                       ({'genome_axis': 'z'}, 'genome_axis'), ({'group_by': 'nope'}, 'group_by'),
+                       ({'min_cells': 0}, 'min_cells'),
+                       ({'group_by': 'cnv_score'}, 'label column')]:
+        with pytest.raises(ValueError, match=match):
+            a.create_figure('cnv_plot', inputs={'key': 'cnv'}, params=bad)
+    rec = a.create_figure('cnv_plot', inputs={'key': 'cnv'}, params={'group_by': 'group'})
+    with pytest.raises(ValueError, match='label column'):
+        a.figure_data(rec['id'], params_override={'group_by': 'cnv_score'})
+    with pytest.raises(ValueError, match='label column'):
+        a.update_figure(rec['id'], params={'group_by': 'cnv_score'})
+    # Too many groups to draw.
+    a.adata.obs['barcode'] = [f'c{i}' for i in range(N_CELLS)]
+    with pytest.raises(ValueError, match='groups'):
+        a.figure_data(rec['id'], params_override={'group_by': 'barcode'})
+    # The clone column going away only stops the nesting.
+    del a.adata.obs['cnv_clone']
+    assert a.figure_data(rec['id'])['clone_column'] is None
     del a.adata.obs['group']
     with pytest.raises(FigureInputMissing):
         a.figure_data(rec['id'])
-    rec2 = a.create_figure('cnv_heatmap', inputs={'key': 'cnv'})
+    rec2 = a.create_figure('cnv_plot', inputs={'key': 'cnv'})
     del a.adata.obsm['X_cnv']
     with pytest.raises(FigureInputMissing):
         a.figure_data(rec2['id'])
+
+
+def test_a_cnv_heatmap_request_makes_a_cnv_plot_that_draws_as_before():
+    # Old analysis records replay create_figure('cnv_heatmap', obs_column=...).
+    a = _adaptor()
+    _run(a)
+    clone = a.create_figure('cnv_heatmap', inputs={'key': 'cnv', 'obs_column': 'cnv_clone'})
+    assert clone['kind'] == 'cnv_plot' and 'obs_column' not in clone['inputs']
+    assert clone['params']['group_by'] is None and clone['params']['nest_clones'] is True
+    other = a.create_figure('cnv_heatmap', inputs={'key': 'cnv', 'obs_column': 'group'})
+    assert other['params']['group_by'] == 'group' and other['params']['nest_clones'] is False
+    assert other['params']['min_cells'] == 1 and clone['params']['min_cells'] == 1
+    plain = a.create_figure('cnv_heatmap', inputs={'key': 'cnv'})
+    assert plain['params']['group_by'] is None and plain['params']['nest_clones'] is False
+    assert a.figure_data(plain['id'])['levels'] == []
+
+
+def test_cnv_heatmap_records_in_a_file_are_migrated_on_load():
+    a = _adaptor()
+    _run(a)
+    store = dict(a.adata.uns.get('skopia_figures') or {})
+    old = {'id': 'fig_9', 'kind': 'cnv_heatmap', 'title': 'CNV heatmap: cnv by group', 'caption': '',
+           'inputs': {'key': 'cnv', 'obs_column': 'group', 'cells': None},
+           'params': {'row_mode': 'groups', 'max_rows': 400, 'group_order': 'category', 'vmax': None,
+                      'colormap': 'rdbu'}, 'provenance': {}}
+    renamed = {**old, 'id': 'fig_10', 'title': 'My CNV figure', 'inputs': {'key': 'cnv', 'obs_column': 'cnv_clone'}}
+    store['fig_9'] = json.dumps(old)
+    store['fig_10'] = json.dumps(renamed)
+    a.adata.uns['skopia_figures'] = store
+    b = DataAdaptor('x.h5ad', adata=a.adata)
+    fig = b.get_figure('fig_9')
+    assert fig['kind'] == 'cnv_plot' and fig['title'] == 'CNV plot: cnv'
+    assert fig['inputs'] == {'key': 'cnv', 'cells': None}
+    assert fig['params']['group_by'] == 'group' and fig['params']['nest_clones'] is False
+    assert fig['params']['row_mode'] == 'groups'
+    # Every group was drawn before the floor existed; a migrated figure keeps that.
+    assert fig['params']['min_cells'] == 1
+    assert b.figure_data('fig_9')['row_groups'] == list(a.adata.obs['group'].cat.categories)
+    kept = b.get_figure('fig_10')
+    assert kept['title'] == 'My CNV figure' and kept['params']['nest_clones'] is True
 
 
 # ---------- routes ----------
@@ -334,7 +450,7 @@ def test_run_route_is_a_task_and_bad_input_is_400():
 def test_results_survive_an_h5ad_round_trip(tmp_path):
     a = _adaptor()
     _run(a)
-    a.create_figure('cnv_heatmap', inputs={'key': 'cnv', 'obs_column': 'cnv_clone'})
+    a.create_figure('cnv_plot', inputs={'key': 'cnv'})
     path = tmp_path / 'out.h5ad'
     a.adata.write_h5ad(path)
     b = DataAdaptor('x.h5ad', adata=anndata.read_h5ad(path))
@@ -343,7 +459,7 @@ def test_results_survive_an_h5ad_round_trip(tmp_path):
     assert list(b.adata.obs['cnv_clone'].cat.categories) == list(a.adata.obs['cnv_clone'].cat.categories)
     fig = b.list_figures()[0]
     data = b.figure_data(fig['id'])
-    assert data['kind'] == 'cnv_heatmap' and len(data['column_groups']) == N_CHROM
+    assert data['kind'] == 'cnv_plot' and len(data['column_groups']) == N_CHROM
 
 
 # ---------- benchmark-driven additions (2026-10-13) ----------

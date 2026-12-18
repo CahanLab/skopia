@@ -13,6 +13,8 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, model_validator
 
 from skopia.adaptor import DataAdaptor, combine_datasets, describe_combine_columns, FigureInputMissing
+# Which file extensions each browse `kind` surfaces; folders are always listed.
+from skopia.browse import BROWSE_KINDS
 from skopia.task_manager import task_manager
 from skopia import config as user_config
 from skopia import gene_set_store
@@ -104,16 +106,6 @@ def _resolve_cell_context(
     raise HTTPException(status_code=400, detail=f"Unknown cell_context: {context}")
 
 
-#: Which file extensions each browse `kind` surfaces. Directories are always
-#: listed so navigation works the same way whatever you are looking for.
-BROWSE_KINDS = {
-    'data': ('.h5ad', '.h5', '.rds'),
-    'classifier': ('.pkl', '.pickle'),
-    # Export targets. Each kind remembers its own directory, so where you keep
-    # exported tables is not forced to be where you keep h5ads.
-    'tabular': ('.tsv', '.csv', '.txt'),
-    'geneset': ('.json', '.gmt'),
-}
 
 
 @router.get("/browse")
@@ -136,7 +128,7 @@ def browse_filesystem(path: str | None = None, kind: str = 'data'):
             status_code=400,
             detail=f"Unknown kind '{kind}'. Expected one of: {', '.join(sorted(BROWSE_KINDS))}.",
         )
-    suffixes = BROWSE_KINDS[kind]
+    from skopia import browse  # noqa: PLC0415
 
     if path:
         directory = Path(path).expanduser().resolve()
@@ -148,53 +140,8 @@ def browse_filesystem(path: str | None = None, kind: str = 'data'):
 
     parent = str(directory.parent) if directory != directory.parent else None
 
-    entries = []
     try:
-        import re
-        # 10x matrix folders and file trios are datasets; irrelevant otherwise.
-        detect_10x = kind == 'data'
-        # Collect all filenames for trio detection
-        all_names = {item.name for item in directory.iterdir() if item.is_file()}
-        # Track prefixes that form complete trios so we don't also list them as raw files
-        trio_matrix_names: set[str] = set()
-        for name in all_names:
-            m = re.match(r'^(.+)_matrix\.mtx(\.gz)?$', name)
-            if not m:
-                continue
-            prefix = m.group(1)
-            has_bar = any(f'{prefix}_barcodes{ext}' in all_names for ext in ('.tsv.gz', '.tsv'))
-            has_feat = any(f'{prefix}_{f}{ext}' in all_names for f in ('features', 'genes') for ext in ('.tsv.gz', '.tsv'))
-            if has_bar and has_feat:
-                trio_matrix_names.add(name)
-
-        for item in sorted(directory.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
-            if item.name.startswith('.'):
-                continue
-            if item.is_dir():
-                # Check if this is a 10x CellRanger matrix folder. A child dir we
-                # can't read (e.g. macOS TCC-protected ~/Documents) must not abort
-                # the whole listing — treat it as a plain directory instead.
-                try:
-                    children = {c.name for c in item.iterdir()}
-                except (PermissionError, OSError):
-                    children = set()
-                has_matrix = bool(children & {'matrix.mtx', 'matrix.mtx.gz'})
-                has_barcodes = bool(children & {'barcodes.tsv', 'barcodes.tsv.gz'})
-                has_features = bool(children & {'features.tsv', 'features.tsv.gz', 'genes.tsv', 'genes.tsv.gz'})
-                if detect_10x and has_matrix and has_barcodes and has_features:
-                    entries.append({"name": item.name, "type": "10x_mtx", "path": str(item)})
-                else:
-                    entries.append({"name": item.name, "type": "directory", "path": str(item)})
-            elif detect_10x and item.name in trio_matrix_names:
-                # Prefixed 10x file trio (e.g. GSM1234_matrix.mtx.gz with companions)
-                prefix = re.match(r'^(.+)_matrix\.mtx', item.name).group(1)
-                entries.append({"name": prefix, "type": "10x_mtx_trio", "path": str(item)})
-            elif item.suffix in suffixes:
-                try:
-                    size = item.stat().st_size
-                except OSError:
-                    size = None
-                entries.append({"name": item.name, "type": "file", "path": str(item), "size": size})
+        entries = browse.list_directory(directory, kind)
     except PermissionError:
         raise HTTPException(status_code=403, detail=f"Permission denied: {directory}")
 
@@ -218,6 +165,28 @@ def browse_filesystem(path: str | None = None, kind: str = 'data'):
         "entries": entries,
         "shortcuts": shortcuts,
     }
+
+
+@router.get("/browse/search")
+def search_filesystem(q: str, path: str | None = None, kind: str = 'data'):
+    """Entries below ``path`` (default: home) whose names hold every word of
+    ``q``, for the file pickers' *Search subfolders*. Each result is what
+    ``/browse`` would list in its folder, plus ``folder`` (relative to the
+    root); ``limits_hit`` says what stopped the walk early."""
+    from skopia import browse  # noqa: PLC0415
+
+    if kind not in BROWSE_KINDS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown kind '{kind}'. Expected one of: {', '.join(sorted(BROWSE_KINDS))}.",
+        )
+    root = Path(path).expanduser().resolve() if path else Path.home()
+    if not root.is_dir():
+        raise HTTPException(status_code=400, detail=f"Not a directory: {root}")
+    try:
+        return browse.search(root, q, kind)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 def _convert_rds_to_h5ad(rds_path: Path) -> Path:

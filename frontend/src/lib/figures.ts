@@ -5,14 +5,14 @@
 import { markerParams, type MarkerSource, type DotplotOptions, DEFAULT_DOTPLOT_OPTIONS, restrictionWire, geneSetGroupWire } from './markerSelection'
 import { DEFAULT_GENE_SET_SCORING, scoringParams, type GeneSetScoring } from './geneSetScoring'
 
-export type FigureKind = 'enrichment_heatmap' | 'enrichment_network' | 'composition_barplot' | 'expression_heatmap' | 'cnv_heatmap' | 'expression_dotplot' | 'embedding_panels'
+export type FigureKind = 'enrichment_heatmap' | 'enrichment_network' | 'composition_barplot' | 'expression_heatmap' | 'cnv_plot' | 'expression_dotplot' | 'embedding_panels'
 
 export const FIGURE_KIND_LABELS: Record<FigureKind, string> = {
   enrichment_heatmap: 'Enrichment heatmap',
   enrichment_network: 'Enrichment network',
   composition_barplot: 'Composition barplot',
   expression_heatmap: 'Expression heatmap',
-  cnv_heatmap: 'CNV heatmap',
+  cnv_plot: 'CNV plot',
   expression_dotplot: 'Dot plot',
   embedding_panels: 'Panels',
 }
@@ -101,16 +101,42 @@ export interface ExpressionHeatmapData {
 }
 
 /** Rows (cells binned within a group, or one row per group) × genome windows. */
-export interface CnvHeatmapData {
+/** One grouping column of a CNV plot, outermost first. */
+export interface CnvPlotLevel {
+  column: string
+  /** The labels that have rows, in row order. */
+  labels: string[]
+  /** The column's own colors (uns['<column>_colors']), or null. */
+  colors: Record<string, string> | null
+}
+
+/** `figure_data` of a cnv_plot: rows × genome windows. Heatmap rows are cells
+ *  binned within a group or a group's mean; a line plot gets group means. */
+export interface CnvPlotData {
   matrix: number[][]
   row_labels: string[]
+  /** Each row's group name (labels joined for display only), or null. */
   row_groups: (string | null)[]
+  /** Each row's label per level: read these, never split row_groups. */
+  row_levels: string[][]
+  row_n_cells: number[]
+  groups: { name: string | null; levels: string[]; n_cells: number }[]
+  /** Groups under `min_cells`, left out of the plot. */
+  dropped_groups: { name: string; levels: string[]; n_cells: number }[]
+  min_cells: number
+  levels: CnvPlotLevel[]
   /** Chromosomes: contiguous runs of windows. */
   column_groups: { name: string; start: number; size: number }[]
   n_cells: number
   vmax: number
   colormap: string
   cnv_key: string
+  /** The run's clone column, when it called clones; null otherwise. */
+  clone_column: string | null
+  /** Label .obs columns, the group_by choices. */
+  label_columns: string[]
+  plot_type: 'heatmap' | 'lines'
+  genome_axis: 'x' | 'y'
 }
 
 /** `/api/dotplot/data` (expression_dotplot): genes × categories. */
@@ -152,7 +178,7 @@ export interface PanelsSummaryData {
   note: string | null
 }
 
-export type FigureData = (EnrichmentHeatmapData | EnrichmentNetworkData | CrosstabData | ExpressionHeatmapData | CnvHeatmapData | ExpressionDotplotData | PanelsSummaryData) & FigureDataTag
+export type FigureData = (EnrichmentHeatmapData | EnrichmentNetworkData | CrosstabData | ExpressionHeatmapData | CnvPlotData | ExpressionDotplotData | PanelsSummaryData) & FigureDataTag
 
 export interface BarplotConfigLike {
   columnA: string
@@ -362,7 +388,7 @@ export function defaultTitle(kind: FigureKind, inputs: Record<string, unknown>, 
   }
   if (kind === 'composition_barplot') return `Composition of ${String(inputs.column_a)} by ${String(inputs.column_b)}`
   if (kind === 'embedding_panels') return `Panels: ${String(inputs.embedding)}`
-  if (kind === 'cnv_heatmap') return `CNV heatmap: ${String(inputs.key)}${inputs.obs_column ? ` by ${String(inputs.obs_column)}` : ''}`
+  if (kind === 'cnv_plot') return `CNV plot: ${String(inputs.key)}`
   const sets = (inputs.gene_sets as { name: string }[] | undefined) ?? []
   const restrict = inputs.marker_restrict as { label: string } | null | undefined
   const markers = inputs.marker_key ? [`markers ${String(inputs.marker_key)}${restrict ? ` in ${restrict.label}` : ''}`] : []

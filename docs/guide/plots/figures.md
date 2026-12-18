@@ -29,7 +29,7 @@ Each figure records the identity of the runs it reads. If an input is deleted or
 | `composition_barplot` | Composition barplot | **Save as figure** in the [Barplot tab](barplot.md) | SVG, PNG |
 | `expression_heatmap` | Expression heatmap | **Save as figure** in the [Expression tab](expression.md) (heatmap) | PNG only (drawn on a canvas) |
 | `expression_dotplot` | Dot plot | **Save as figure** in the [Expression tab](expression.md) (dot plot) | SVG, PNG |
-| `cnv_heatmap` | CNV heatmap | **Heatmap figure…** in the [copy-number tool](../analyze/cnv.md) | PNG |
+| `cnv_plot` | CNV plot | **CNV plot…** in the [copy-number tool](../analyze/cnv.md) | Heatmap: PNG only (drawn on a canvas). Lines: SVG, PNG |
 | `embedding_panels` | Panels | **Save** in the [Panels tab](panels.md) | Open it in Panels to export |
 
 **New figure…** creates the two enrichment kinds from a stored enrichment result; the other kinds are made from their own tabs and tools.
@@ -76,9 +76,9 @@ Groups (squares) and gene sets (circles) linked by enrichment edges colored by s
 
 These carry the same options as their tabs, under the parameter names in the form: **Bar order**, **Share of**, **Normalise to 100%**, **Min cells per bar** and **Show values** for the barplot; **Cell order**, **Gene order**, **Aggregate gene sets**, the aggregate scoring options, **Bins**, **One column per group** and **Scale each row 0..1** for the heatmap; and **Dot colour**, **Scale**, **Expressing above**, **Gene order**, **Group order**, **Genes as rows**, **Colours**, **Background** for the dot plot. The dot plot figure adds **Colour limit** and **Largest dot at fraction** (the fraction that fills the largest dot). When the rows come from a marker run, **Top markers per group**, **Min % in group**, **Max % in others**, **Max adjusted p** and **Rank by** select from the stored ranking without re-running the test. See [Expression heatmaps and dot plots](expression.md) and [Composition barplots](barplot.md).
 
-### CNV heatmap
+### CNV plot
 
-Cells binned within each group (or one mean row per group) × genome windows, with chromosome separators and a diverging color scale. Parameters: **Rows** (`cells` or `groups`), **Max rows** (400), **Group order** (`cnv_score`, quietest group first, or `category`), **Colour limit (±)** (default the 99th percentile of the absolute value) and **Colours**. See [Copy-number inference](../analyze/cnv.md).
+Inferred copy number along the genome, as a heatmap (cells binned within each group, or one mean row per group) or as lines (one mean per group, a panel per outer group). Parameters: **Plot** (`heatmap` or `lines`), **Genome along** (`x` or `y`), **Group cells by** (any label column), **Clones inside each group** (on), **Leave out groups under (cells)** (10; the plot names the groups it left out), **Rows** and **Max rows** (heatmap), **Group order** (`cnv_score`, quietest group first, or `category`, the column order), **Value limit (±)** (blank: the 99th percentile of the absolute value for the heatmap, the largest value for the lines) and **Colours** (heatmap). Files saved with the earlier `cnv_heatmap` kind open as CNV plots. See [Copy-number inference](../analyze/cnv.md#cnv-plot).
 
 ### Panels
 
