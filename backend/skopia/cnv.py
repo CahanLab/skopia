@@ -35,6 +35,12 @@ AUTOSOMES = {'human': 22, 'mouse': 19}
 CLUSTER_METHODS = ('leiden', 'hierarchical', 'none')
 GROUP_ORDERS = ('cnv_score', 'category')
 ROW_MODES = ('cells', 'groups')
+PLOT_TYPES = ('heatmap', 'lines')
+GENOME_AXES = ('x', 'y')
+#: More groups than this is a column of ids, not a grouping: every group
+#: gets at least one heatmap row, and a line plot of hundreds of lines is
+#: unreadable.
+MAX_PLOT_GROUPS = 200
 #: Ward linkage holds an n×n distance matrix; above this many cells it is
 #: gigabytes, and Leiden answers the same question in seconds.
 HIERARCHICAL_MAX_CELLS = 20_000
@@ -491,15 +497,22 @@ def clone_summary(clones: np.ndarray, score: np.ndarray, chrom_means: np.ndarray
 # Heatmap
 # ---------------------------------------------------------------------------
 
-def heatmap_data(M: np.ndarray, *, groups: np.ndarray | None, group_order: str, row_mode: str, max_rows: int,
-                 vmax: float | None, chromosomes: list[dict[str, Any]]) -> dict[str, Any]:
-    """Rows × windows for the CNV heatmap.
+def plot_data(M: np.ndarray, *, levels: Sequence[tuple[np.ndarray, Sequence[str]]] | None, group_order: str,
+              row_mode: str, max_rows: int, vmax: float | None, chromosomes: list[dict[str, Any]]) -> dict[str, Any]:
+    """Rows × windows for the CNV plot, heatmap or lines.
 
-    Rows are cells binned within their group (``cells``: each group gets rows
-    in proportion to its size, at least one; cells inside a group are
-    ordered by burden so a bin averages like with like) or one mean row per
-    group (``groups``). NaN rows (cells outside the run's mask) are left out.
+    ``levels`` are the grouping columns, outermost first, each as (per-cell
+    labels, the column's own label order); one group per combination that
+    has cells. ``group_order='category'`` keeps each column's order;
+    ``cnv_score`` puts groups in order of mean burden, inner groups within
+    their outer group. Rows are cells binned within their group (``cells``:
+    each group gets rows in proportion to its size, at least one; cells inside
+    a group are ordered by burden so a bin averages like with like) or one
+    mean row per group (``groups``, what a line plot draws). NaN rows (cells
+    outside the run's mask) are left out.
     """
+    from skopia.heatmap import GROUP_SEPARATOR, nested_codes  # noqa: PLC0415
+
     if group_order not in GROUP_ORDERS:
         raise ValueError(f"group_order must be one of {GROUP_ORDERS}")
     if row_mode not in ROW_MODES:
@@ -508,39 +521,57 @@ def heatmap_data(M: np.ndarray, *, groups: np.ndarray | None, group_order: str, 
     keep = ~np.isnan(M).any(axis=1)
     M = M[keep]
     score = cnv_score(M) if M.size else np.zeros(0)
-    if groups is None:
-        labels = np.array([None] * M.shape[0], dtype=object)
-        names: list[Any] = [None]
-    else:
-        labels = np.asarray(groups, dtype=object)[keep]
-        names = list(dict.fromkeys(str(g) for g in labels))
-        labels = labels.astype(str)
-        if group_order == 'category':
-            names = sorted(names)
+    levels = list(levels or [])
+    if levels:
+        values = [np.asarray(v, dtype=object)[keep].astype(str) for v, _ in levels]
+        combos, codes = nested_codes(values, [list(o) for _, o in levels])
+        if len(combos) > MAX_PLOT_GROUPS:
+            raise ValueError(f'{len(combos):,} groups to draw; the most a CNV plot takes is {MAX_PLOT_GROUPS}. '
+                             'Group by a column with fewer labels.')
+        if group_order == 'cnv_score':
+            # Each combination's key is the mean burden of every prefix, so
+            # outer groups sort by their own mean and inner ones within them;
+            # the sort is stable over the category order for ties.
+            def prefix_mean(depth: int, combo: tuple[str, ...]) -> float:
+                m = np.ones(M.shape[0], dtype=bool)
+                for v, lab in zip(values[:depth + 1], combo[:depth + 1]):
+                    m &= v == lab
+                return float(np.mean(score[m])) if m.any() else np.inf
+            keys = [tuple(prefix_mean(d, c) for d in range(len(levels))) for c in combos]
+            order = sorted(range(len(combos)), key=lambda i: keys[i])
         else:
-            names.sort(key=lambda g: float(np.mean(score[labels == g])))
+            order = list(range(len(combos)))
+        groups = [(list(combos[i]), codes == i) for i in order]
+    else:
+        groups = [([], np.ones(M.shape[0], dtype=bool))]
     max_rows = int(max(1, max_rows))
     matrix: list[list[float]] = []
     row_labels: list[str] = []
     row_groups: list[str | None] = []
-    sizes = {g: int((labels == g).sum()) if g is not None else M.shape[0] for g in names}
-    total = max(1, sum(sizes.values()))
-    for g in names:
-        m = np.ones(M.shape[0], dtype=bool) if g is None else labels == g
+    row_levels: list[list[str]] = []
+    row_n_cells: list[int] = []
+    group_rows: list[dict[str, Any]] = []
+    total = max(1, sum(int(m.sum()) for _, m in groups))
+    for labs, m in groups:
         sub = M[m]
         if sub.shape[0] == 0:
             continue
+        name = GROUP_SEPARATOR.join(labs) if labs else None
+        group_rows.append({'name': name, 'levels': labs, 'n_cells': int(sub.shape[0])})
         if row_mode == 'groups':
-            matrix.append(sub.mean(axis=0).tolist())
-            row_labels.append(str(g) if g is not None else 'all cells')
-            row_groups.append(g)
-            continue
-        n_rows = int(max(1, min(sub.shape[0], round(max_rows * sizes[g] / total))))
-        order = np.argsort(score[m], kind='stable')
-        for part in np.array_split(order, n_rows):
+            parts = [np.arange(sub.shape[0])]
+        else:
+            n_rows = int(max(1, min(sub.shape[0], round(max_rows * sub.shape[0] / total))))
+            parts = np.array_split(np.argsort(score[m], kind='stable'), n_rows)
+        for part in parts:
             matrix.append(sub[part].mean(axis=0).tolist())
-            row_labels.append(f'{g} ({len(part)})' if g is not None else f'{len(part)} cells')
-            row_groups.append(g)
+            if row_mode == 'groups':
+                row_labels.append(name if name is not None else 'all cells')
+            else:
+                row_labels.append(f'{name} ({len(part)})' if name is not None else f'{len(part)} cells')
+            row_groups.append(name)
+            row_levels.append(list(labs))
+            row_n_cells.append(int(len(part)))
     if vmax is None or not (vmax > 0):
         flat = np.abs(np.asarray(matrix)) if matrix else np.zeros(1)
         vmax = float(np.percentile(flat, 99)) if flat.size else 0.0
@@ -552,6 +583,9 @@ def heatmap_data(M: np.ndarray, *, groups: np.ndarray | None, group_order: str, 
         'matrix': matrix,
         'row_labels': row_labels,
         'row_groups': row_groups,
+        'row_levels': row_levels,
+        'row_n_cells': row_n_cells,
+        'groups': group_rows,
         'column_groups': [dict(c) for c in chromosomes],
         'n_cells': int(M.shape[0]),
         'vmax': float(vmax),

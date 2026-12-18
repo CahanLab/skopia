@@ -1150,6 +1150,7 @@ class DataAdaptor:
         self._normalized_adata: anndata.AnnData | None = None
         self._migrate_legacy_uns_keys()
         self._migrate_core_cluster_keys()
+        self._migrate_cnv_heatmap_figures()
         self._restore_string_columns()
         self._drawn_lines: list[dict[str, Any]] = self._restore_lines()
         self._text_annotations: list[dict[str, Any]] = self._restore_text_annotations()
@@ -7879,7 +7880,10 @@ class DataAdaptor:
     FIGURES_UNS_KEY = 'skopia_figures'
     FIGURES_SEQ_KEY = 'skopia_figures_seq'
     FIGURE_KINDS = ('enrichment_heatmap', 'enrichment_network', 'composition_barplot', 'expression_heatmap',
-                    'cnv_heatmap', 'expression_dotplot', 'embedding_panels')
+                    'cnv_plot', 'expression_dotplot', 'embedding_panels')
+    # Kinds renamed since a file or an analysis record may have been written.
+    # cnv_heatmap became cnv_plot (2026-12-18) when it gained a line plot.
+    _LEGACY_FIGURE_KINDS = {'cnv_heatmap': 'cnv_plot'}
     # Kinds whose inputs a save may replace: a Panels figure re-saved after a
     # crop shows other cells under the same id.
     _MUTABLE_INPUT_KINDS = ('embedding_panels',)
@@ -7907,7 +7911,8 @@ class DataAdaptor:
         'composition_barplot': ('order', 'share_of', 'normalize', 'min_cells', 'show_values'),
         'expression_heatmap': ('cell_ordering', 'gene_ordering', 'aggregate_gene_sets', 'n_bins', 'group_columns', 'scale_rows')
                               + _MARKER_PARAM_KEYS + _GENE_SET_SCORING_KEYS,
-        'cnv_heatmap': ('row_mode', 'max_rows', 'group_order', 'vmax', 'colormap'),
+        'cnv_plot': ('plot_type', 'genome_axis', 'group_by', 'nest_clones', 'row_mode', 'max_rows', 'group_order',
+                     'vmax', 'colormap'),
         'expression_dotplot': _MARKER_PARAM_KEYS + ('color_by', 'standard_scale', 'expression_cutoff', 'gene_ordering',
                                                     'group_ordering', 'swap_axes', 'colormap', 'vmax', 'dot_max',
                                                     'background'),
@@ -8033,15 +8038,13 @@ class DataAdaptor:
             # after cells were removed would put values on the wrong cells.
             return {'embedding': str(emb), 'dim_x': dims[0], 'dim_y': dims[1],
                     **self._figure_cell_inputs(inputs), 'n_cells': int(self.n_cells)}
-        if kind == 'cnv_heatmap':
+        if kind == 'cnv_plot':
             key = inputs.get('key')
             if not key or key not in self._cnv_store():
                 raise ValueError(f"inputs.key must name a stored CNV result (got {key!r}); "
                                  f"have {sorted(self._cnv_store()) or 'none'}")
-            obs_column = inputs.get('obs_column') or None
-            if obs_column and obs_column not in self.adata.obs.columns:
-                raise ValueError(f"inputs.obs_column '{obs_column}' is not an .obs column")
-            return {'key': str(key), 'obs_column': obs_column, **self._figure_cell_inputs(inputs)}
+            # The grouping is a param (group_by), so the Figures tab can change it.
+            return {'key': str(key), **self._figure_cell_inputs(inputs)}
         raise ValueError(f"Unknown figure kind '{kind}'; expected one of {', '.join(self.FIGURE_KINDS)}")
 
     def _check_panels_params(self, params: dict[str, Any]) -> None:
@@ -8234,8 +8237,59 @@ class DataAdaptor:
         return out
 
     @staticmethod
-    def _check_cnv_params(params: dict[str, Any]) -> None:
+    def _cnv_grouping_from_obs_column(inputs: dict[str, Any] | None,
+                                      params: dict[str, Any] | None) -> tuple[dict[str, Any], dict[str, Any]]:
+        """A CNV heatmap's ``inputs.obs_column`` as the CNV plot's params, so
+        it draws as before. Grouping by the run's own clones is what the
+        clone nesting now does; any other column was drawn without clones."""
+        inputs = dict(inputs or {})
+        params = dict(params or {})
+        obs_column = inputs.pop('obs_column', None) or None
+        if obs_column and obs_column == f"{inputs.get('key')}_clone":
+            params.setdefault('group_by', None)
+            params.setdefault('nest_clones', True)
+        else:
+            params.setdefault('group_by', obs_column)
+            params.setdefault('nest_clones', False)
+        return inputs, params
+
+    def _migrate_cnv_heatmap_figures(self) -> None:
+        """Rewrite CNV heatmap figure records (before 2026-12-18) as CNV plots."""
+        store = self._figure_store()
+        changed = False
+        for fid, raw in store.items():
+            try:
+                record = json.loads(raw)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(record, dict) or record.get('kind') != 'cnv_heatmap':
+                continue
+            inputs = record.get('inputs') or {}
+            obs_column = inputs.get('obs_column') or None
+            old_title = f"CNV heatmap: {inputs.get('key')}" + (f" by {obs_column}" if obs_column else '')
+            new_inputs, new_params = self._cnv_grouping_from_obs_column(inputs, record.get('params'))
+            record.update(kind='cnv_plot', inputs=new_inputs, params=new_params)
+            if record.get('title') == old_title:
+                record['title'] = f"CNV plot: {inputs.get('key')}"
+            store[fid] = json.dumps(record)
+            changed = True
+        if changed:
+            self.adata.uns[self.FIGURES_UNS_KEY] = store
+
+    def _check_cnv_params(self, params: dict[str, Any]) -> None:
         from skopia import cnv as cnv_mod  # noqa: PLC0415
+        if params.get('plot_type') not in cnv_mod.PLOT_TYPES:
+            raise ValueError(f"plot_type must be one of {cnv_mod.PLOT_TYPES}")
+        if params.get('genome_axis') not in cnv_mod.GENOME_AXES:
+            raise ValueError(f"genome_axis must be one of {cnv_mod.GENOME_AXES}")
+        if not isinstance(params.get('nest_clones'), bool):
+            raise ValueError('nest_clones must be true or false')
+        group_by = params.get('group_by')
+        if group_by is not None:
+            if group_by not in self.adata.obs.columns:
+                raise ValueError(f"group_by '{group_by}' is not an .obs column")
+            if self._obs_kind(self.adata.obs[group_by]) not in self._LABEL_KINDS:
+                raise ValueError(f"group_by '{group_by}' is not a label column (it holds numbers)")
         if params.get('row_mode') not in cnv_mod.ROW_MODES:
             raise ValueError(f"row_mode must be one of {cnv_mod.ROW_MODES}")
         if params.get('group_order') not in cnv_mod.GROUP_ORDERS:
@@ -8396,9 +8450,8 @@ class DataAdaptor:
             return f"{what}: {', '.join(parts)}{by}"
         if kind == 'embedding_panels':
             return f"Panels: {inputs['embedding']}"
-        if kind == 'cnv_heatmap':
-            by = f" by {inputs['obs_column']}" if inputs.get('obs_column') else ''
-            return f"CNV heatmap: {inputs['key']}{by}"
+        if kind == 'cnv_plot':
+            return f"CNV plot: {inputs['key']}"
         if kind in ('enrichment_heatmap', 'enrichment_network'):
             keys = inputs['enrichment_keys']
             store = self._enrichment_store()
@@ -8416,6 +8469,9 @@ class DataAdaptor:
                       inputs: dict[str, Any], params: dict[str, Any] | None = None) -> dict[str, Any]:
         """Register a figure: kind + inputs + params. Nothing is rendered here."""
         from datetime import datetime, timezone  # noqa: PLC0415
+        if kind == 'cnv_heatmap' or (kind == 'cnv_plot' and 'obs_column' in (inputs or {})):
+            inputs, params = self._cnv_grouping_from_obs_column(inputs, params)
+        kind = self._LEGACY_FIGURE_KINDS.get(kind, kind)
         if kind not in self.FIGURE_KINDS:
             raise ValueError(f"Unknown figure kind '{kind}'; expected one of {', '.join(self.FIGURE_KINDS)}")
         clean_inputs = self._validate_figure_inputs(kind, inputs)
@@ -8441,7 +8497,7 @@ class DataAdaptor:
             self._check_marker_params(merged)
         if kind == 'expression_dotplot':
             self._check_dotplot_params(merged)
-        if kind == 'cnv_heatmap':
+        if kind == 'cnv_plot':
             self._check_cnv_params(merged)
         if kind == 'enrichment_heatmap':
             self._check_enrichment_order_params(merged)
@@ -8552,7 +8608,7 @@ class DataAdaptor:
                     self._check_marker_params(merged)
                 if record['kind'] == 'expression_dotplot':
                     self._check_dotplot_params(merged)
-                if record['kind'] == 'cnv_heatmap':
+                if record['kind'] == 'cnv_plot':
                     self._check_cnv_params(merged)
                 if record['kind'] == 'enrichment_heatmap':
                     self._check_enrichment_order_params(merged)
@@ -8757,26 +8813,55 @@ class DataAdaptor:
             return out
         if kind == 'embedding_panels':
             return self._panels_figure_summary(record, params) | {'figure_id': figure_id, 'kind': kind}
-        if kind == 'cnv_heatmap':
+        if kind == 'cnv_plot':
             from skopia import cnv as cnv_mod  # noqa: PLC0415
+            from skopia.heatmap import level_order  # noqa: PLC0415
             inp = record['inputs']
-            self._check_cnv_params(params)
             key = inp['key']
             obsm_key = f'X_{key}'
             if key not in self._cnv_store() or obsm_key not in self.adata.obsm:
                 raise FigureInputMissing(f"CNV result '{key}' no longer exists; the figure cannot be drawn")
-            if inp.get('obs_column') and inp['obs_column'] not in self.adata.obs.columns:
-                raise FigureInputMissing(f"Column '{inp['obs_column']}' no longer exists; the figure cannot be drawn")
+            group_by = params.get('group_by') or None
+            if group_by and group_by not in self.adata.obs.columns:
+                raise FigureInputMissing(f"Column '{group_by}' no longer exists; the figure cannot be drawn")
+            self._check_cnv_params(params)
+            # Clones nest inside the chosen group when the run called them; a
+            # re-run without clustering removes the column, and then they do not.
+            clone_col = f'{key}_clone' if f'{key}_clone' in self.adata.obs.columns else None
+            columns = [group_by] if group_by else []
+            if params.get('nest_clones') and clone_col and clone_col != group_by:
+                columns.append(clone_col)
             M = np.asarray(self.adata.obsm[obsm_key], dtype=np.float32)
-            groups = self.adata.obs[inp['obs_column']].astype(object).to_numpy() if inp.get('obs_column') else None
             cells = self._figure_cells(inp)
             if cells is not None:
                 M = M[cells]
-                groups = groups[cells] if groups is not None else None
-            out = cnv_mod.heatmap_data(
-                M, groups=groups, group_order=str(params['group_order']), row_mode=str(params['row_mode']),
+            levels = []
+            for c in columns:
+                labels = self.adata.obs[c].astype(object).astype(str).to_numpy()
+                if cells is not None:
+                    labels = labels[cells]
+                levels.append((labels, level_order(self.adata.obs[c], labels)))
+            plot_type = str(params['plot_type'])
+            out = cnv_mod.plot_data(
+                M, levels=levels, group_order=str(params['group_order']),
+                # A line is a group's mean, whatever the heatmap's row mode says.
+                row_mode='groups' if plot_type == 'lines' else str(params['row_mode']),
                 max_rows=int(params['max_rows']), vmax=params.get('vmax'),
                 chromosomes=self._cnv_store()[key]['chromosomes'])
+            out['levels'] = []
+            for depth, c in enumerate(columns):
+                present = list(dict.fromkeys(lv[depth] for lv in out['row_levels']))
+                colors = self._get_category_colors(c)
+                by_cat = (dict(zip((str(x) for x in self.adata.obs[c].cat.categories), colors))
+                          if colors is not None else None)
+                out['levels'].append({'column': c, 'labels': present,
+                                      'colors': {lab: by_cat[lab] for lab in present if lab in by_cat}
+                                      if by_cat is not None else None})
+            out['clone_column'] = clone_col
+            out['label_columns'] = [str(c) for c in self.adata.obs.columns
+                                    if self._obs_kind(self.adata.obs[c]) in self._LABEL_KINDS]
+            out['plot_type'] = plot_type
+            out['genome_axis'] = str(params['genome_axis'])
             out['colormap'] = params.get('colormap', 'rdbu')
             out['cnv_key'] = key
             out['figure_id'] = figure_id
