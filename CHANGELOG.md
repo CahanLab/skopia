@@ -11,6 +11,8 @@ breaks things. Each entry's bold lead names its kind: `**Fixed: …**`,
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-18
+
 - **The CNV heatmap is now the CNV plot: grouped by any label column, as a heatmap or as lines, with the genome along x or y.** In the Figures tab, *Group cells by* takes any label column of `.obs` (`leiden`, `sample`, a cell type), and when the run called clones they are nested inside each group (*Clones inside each group*). *Plot* switches between the heatmap and lines, one line per group (the mean of its cells) in a panel per outer group; *Genome along* puts the genome on the y axis. Groups under 10 cells are left out and named below the plot (*Leave out groups under*): with clones nested in cell types, a clone's few stray cells in another type made one-cell lines that dominated their panel. Lines take the largest value as their automatic limit, since the heatmap's 99th percentile clipped the strongest gains flat. The figure kind is renamed `cnv_heatmap` → `cnv_plot`; figures in files saved before open as CNV plots that draw as they did (every group kept), and a request for `cnv_heatmap` still makes one. The button in the copy-number tool reads **CNV plot…**.
 - **Fixed: the CNV heatmap's *category* group order sorted labels as text** (`clone_1, clone_10, clone_2`); the CNV plot follows the column's own order. A blank *Value limit*, *Colour limit* or *Largest dot at fraction* in the Figures tab no longer reads "(blank = off)": it says what blank does.
 - **Search for a file in every file picker.** The Load dialog's filter (now every word, in any order, case ignored) gains **Search subfolders**, which looks below the current folder, nearest first, and shows the folder each hit is in; the classifier, export and save pickers get the same field. A search stops at 8 folders deep, 200 hits, 5,000 folders or 3 seconds and says which it reached. It skips `~/Library` apart from `CloudStorage` and `Mobile Documents` (cloud drives and iCloud Drive): listing an app's sandbox there waits on a macOS permission prompt, and a search of the home folder hung on it.
@@ -648,7 +650,8 @@ breaks things. Each entry's bold lead names its kind: `**Fixed: …**`,
 ### Fixed
 - Gene set export now includes genes from all categories and folders (previously only exported the legacy flat list, which was often empty).
 
-[Unreleased]: https://github.com/CahanLab/skopia/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/CahanLab/skopia/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/CahanLab/skopia/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/CahanLab/skopia/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/CahanLab/skopia/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/CahanLab/skopia/compare/v0.6.0...v0.7.0
