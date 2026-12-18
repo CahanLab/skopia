@@ -54,7 +54,7 @@ See [Color cells](../guide/viewing/coloring.md), [Labels and annotations](../gui
 :   Stacked composition barplots: what each group is made of. See [Composition barplots](../guide/plots/barplot.md).
 
 **Figures**
-:   Saved figures (enrichment heatmaps and networks, composition barplots, expression heatmaps and dot plots, CNV heatmaps, saved Panels figures), drawn from results stored in the dataset with their provenance. See [The Figures tab](../guide/plots/figures.md).
+:   Saved figures (enrichment heatmaps and networks, composition barplots, expression heatmaps and dot plots, CNV plots, saved Panels figures), drawn from results stored in the dataset with their provenance. See [The Figures tab](../guide/plots/figures.md).
 
 **Panels**
 :   Multi-panel embedding figures. While this tab shows, clicking a gene or a **Color** button colors the active panel instead of the Embedding. See [Panels](../guide/plots/panels.md).

@@ -45,4 +45,4 @@ The saved record is written into the `.h5ad` when you save the file (**File → 
 
 ## Other figure kinds
 
-The **Figures** tab holds every saved figure, of seven kinds. The heatmap of marker genes from [the first tutorial](first-analysis.md#5-what-makes-each-cluster-different) is one (**Save as figure** in the Expression tab); composition barplots, dot plots, enrichment heatmaps and CNV heatmaps are others. Each is stored as its inputs and parameters, not as pixels, and is redrawn from the data when opened ([The Figures tab](../guide/plots/figures.md)).
+The **Figures** tab holds every saved figure, of seven kinds. The heatmap of marker genes from [the first tutorial](first-analysis.md#5-what-makes-each-cluster-different) is one (**Save as figure** in the Expression tab); composition barplots, dot plots, enrichment heatmaps and CNV plots are others. Each is stored as its inputs and parameters, not as pixels, and is redrawn from the data when opened ([The Figures tab](../guide/plots/figures.md)).

@@ -16,7 +16,9 @@ How to open your own files in Skopia, what a file should contain to be useful, a
 ## Open a file from the File menu
 
 1. Open **File → Load…**. The **Load Dataset** dialog opens on the last folder you browsed.
-2. Find the file. The sidebar has **Home**, **Desktop**, **Documents**, **Downloads** and your **Recent** files; the path at the top is clickable; **Filter this folder** narrows a long listing. Only loadable entries are shown: `.h5ad`, `.h5` and `.rds` files, 10x matrix folders and prefixed trios.
+2. Find the file. The sidebar has **Home**, **Desktop**, **Documents**, **Downloads** and your **Recent** files; the path at the top is clickable; **Filter this folder** narrows a long listing to the names holding every word you type (case ignored). Only loadable entries are shown: `.h5ad`, `.h5` and `.rds` files, 10x matrix folders and prefixed trios.
+
+    To find a file whose folder you do not remember, tick **Search subfolders**: the same words are then matched below the current folder too, nearest first, and each hit names the folder it is in. Clicking a hit selects it as in the listing. A search stops at 8 folders deep, 200 hits, 5,000 folders or 3 seconds, and says which it reached; start it from a folder closer to the file to see past that. Searched from your home folder, it skips `~/Library` apart from `~/Library/CloudStorage` and `~/Library/Mobile Documents`, where cloud drives and iCloud Drive keep files. The choice is remembered, and the same field is in every file picker (the classifier picker in Cell Typing, the export and save pickers).
 3. Click the entry, or type a full path under **Or enter path directly:**.
 4. Under **Load into:**, choose **Replace** with the current dataset's name, or **New dataset** to open the file alongside the ones already loaded.
 5. Click **Load**.

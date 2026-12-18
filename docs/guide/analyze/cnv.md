@@ -93,17 +93,26 @@ For key `cnv`:
 
 The run is recorded in the analysis record and replayed by the notebook export.
 
-## Heatmap figure
+## CNV plot
 
-**Heatmap figure…** (after a run, or **heatmap figure…** beside a stored run) saves a `cnv_heatmap` figure and opens it in the [Figures tab](../plots/figures.md): rows of cells × genome windows, with chromosome separators and a diverging color scale, grouped by the clone column. Its settings in the Figures tab:
+**CNV plot…** (after a run, or **cnv: CNV plot…** beside a stored run) saves a `cnv_plot` figure and opens it in the [Figures tab](../plots/figures.md). It starts as a heatmap of cells × genome windows, with chromosome separators and a diverging color scale, grouped by clone. Its settings in the Figures tab:
 
 | Setting | Default | What it does |
 |---|---|---|
-| **Rows** | cells, binned within each group | Or one mean row per group. |
-| **Max rows** | 400 | Rows across all groups; each group gets rows in proportion to its size, at least one. |
-| **Group order** | by CNV score (quietest first) | Or the column's category order. |
-| **Colour limit (±)** | blank | Symmetric color limit; blank uses the 99th percentile of absolute values. |
-| **Colours** | `rdbu` | Diverging color map. |
+| **Plot** | heatmap | Or **lines**: one line per group, the mean of its cells, in one panel per outer group. |
+| **Genome along** | x axis | Or the y axis, genome top to bottom, groups side by side. |
+| **Group cells by** | (none) | Any label column of `.obs` (`leiden`, `sample`, a cell type). Numeric columns are not offered. |
+| **Clones inside each group** | on | With a grouping column, the run's clones (`cnv_clone`) are nested inside each group; with none, the plot is grouped by clone alone. Shown only when the run called clones. |
+| **Leave out groups under (cells)** | 10 | Groups with fewer cells are left out, and the plot lists them below. A clone usually shares a few cells with other groups, and the mean of one cell is noise. 1 draws every group. |
+| **Rows** (heatmap) | cells, binned within each group | Or one mean row per group. |
+| **Max rows** (heatmap) | 400 | Rows across all groups; each group gets rows in proportion to its size, at least one. |
+| **Group order** | by CNV score (quietest first) | Or the column order (the category order of a categorical column). With clones nested, the outer groups are ordered by their own mean score and the clones inside them by theirs. |
+| **Value limit (±)** | blank | The color limit of the heatmap, the axis limit of the lines. Blank uses the 99th percentile of absolute values for the heatmap (so the strongest events saturate) and the largest value for the lines (so no line is clipped). |
+| **Colours** (heatmap) | `rdbu` | Diverging color map. |
+
+At most 200 groups are drawn; a column with more (a barcode, say) is refused with a message. A heatmap row label that does not fit shortens the outer group's name first, so the clone stays readable; the bar beside the rows still shows the outer group.
+
+Figures saved as `cnv_heatmap` before this change are read as CNV plots when the file loads: a heatmap grouped as before, drawing every group (**Leave out groups under** 1).
 
 ## How the defaults were chosen
 
