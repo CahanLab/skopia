@@ -345,6 +345,22 @@ def test_plot_data_without_levels_and_with_nan_rows():
     assert len(one['matrix']) == 1 and one['row_labels'] == ['all cells'] and one['row_n_cells'] == [labels.size - 5]
 
 
+def test_plot_data_leaves_out_groups_under_min_cells_and_lists_them():
+    M, labels, _ = _matrix()
+    stray = labels.copy()
+    stray[:3] = 'A'  # three normal cells called A
+    side = np.where(np.arange(labels.size) < 3, 'odd', 'main').astype(object)
+    out = _plot(M, [(side, ['main', 'odd']), (stray, ORDER)], row_mode='groups', min_cells=10)
+    assert ('odd', 'A') not in map(tuple, out['row_levels'])
+    assert out['dropped_groups'] == [{'name': 'odd | A', 'levels': ['odd', 'A'], 'n_cells': 3}]
+    assert out['n_cells'] == labels.size - 3 and sum(out['row_n_cells']) == labels.size - 3
+    every = _plot(M, [(side, ['main', 'odd']), (stray, ORDER)], row_mode='groups', min_cells=1)
+    assert every['dropped_groups'] == [] and ('odd', 'A') in map(tuple, every['row_levels'])
+    # All cells as one group is never left out.
+    alone = _plot(M[:4], None, row_mode='groups', min_cells=10)
+    assert len(alone['matrix']) == 1 and alone['dropped_groups'] == []
+
+
 def test_plot_data_every_group_gets_a_row():
     M, labels, _ = _matrix()
     out = _plot(M, [(labels, ORDER)], group_order='category', max_rows=4)

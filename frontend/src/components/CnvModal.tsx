@@ -5,7 +5,7 @@
  * each chromosome, centred per cell, then clustered into clones. The backend
  * (skopia/cnv.py) does the work; this modal chooses where gene positions come
  * from, which cells are the normal reference, and how clones are called. It
- * writes X_<key>, <key>_score and <key>_clone, and can save a CNV heatmap
+ * writes X_<key>, <key>_score and <key>_clone, and can save a CNV plot
  * figure of the result.
  */
 
@@ -262,10 +262,12 @@ export default function CnvModal() {
     colorByColumn(column)
   }
 
-  const makeFigure = useCallback(async (cnvKey: string, obsColumn: string | null) => {
+  // Grouping, clone nesting, heatmap or lines, and the genome axis are the
+  // figure's params, set in the Figures tab; it starts on the defaults.
+  const makeFigure = useCallback(async (cnvKey: string) => {
     setError(null)
     try {
-      const rec = await createFigure({ kind: 'cnv_heatmap', inputs: { key: cnvKey, obs_column: obsColumn } }, activeSlot)
+      const rec = await createFigure({ kind: 'cnv_plot', inputs: { key: cnvKey } }, activeSlot)
       refreshFigures(); setActiveFigureId(rec.id); setCenterPanelView('figures'); setOpen(false)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -460,9 +462,9 @@ export default function CnvModal() {
                 <div style={{ ...dark.notice, marginTop: 10, border: '1px solid #0f3460', color: '#aaa' }}>
                   Stored runs: {status.keys.map((k) => (
                     <button key={k} style={{ ...dark.chip, marginLeft: 6 }}
-                            onClick={() => makeFigure(k, schema?.obs_dtypes?.[`${k}_clone`] ? `${k}_clone` : null)}
-                            title={`Save a CNV heatmap figure of ${k}${schema?.obs_dtypes?.[`${k}_clone`] ? `, grouped by ${k}_clone` : ''}`}>
-                      {k}: heatmap figure…
+                            onClick={() => makeFigure(k)}
+                            title={`Save a CNV plot of ${k}; group it, and choose heatmap or lines, in the Figures tab`}>
+                      {k}: CNV plot…
                     </button>
                   ))}
                 </div>
@@ -487,8 +489,9 @@ export default function CnvModal() {
                     )}
                     <button style={dark.chip} onClick={() => colorBy(result.score_column)}>Colour by {result.score_column}</button>
                     <button style={{ ...dark.chip, borderColor: '#e9a23b', color: '#e9a23b' }}
-                            onClick={() => makeFigure(result.key, result.clone_column)}>
-                      Heatmap figure…
+                            onClick={() => makeFigure(result.key)}
+                            title="Save a CNV plot; group it, and choose heatmap or lines, in the Figures tab">
+                      CNV plot…
                     </button>
                   </div>
                   <div style={{ fontSize: 10.5, color: '#888', marginTop: 6 }}>

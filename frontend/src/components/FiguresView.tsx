@@ -9,16 +9,16 @@ import PanelsFigureSummary from './figures/PanelsFigureSummary'
 import {
   FIGURE_KIND_LABELS, figureFilename, hexColor, svgToPngBlob, canvasToPngBlob, blobToBase64, downloadBlob, paramsToBarplotConfig,
   type FigureRecord, type FigureSummary, type FigureData, type EnrichmentHeatmapData, type EnrichmentNetworkData,
-  type CrosstabData, type ExpressionHeatmapData, type CnvHeatmapData, type ExpressionDotplotData, type PanelsSummaryData, inputsSummary,
+  type CrosstabData, type ExpressionHeatmapData, type CnvPlotData, type ExpressionDotplotData, type PanelsSummaryData, inputsSummary,
 } from '../lib/figures'
-import { FIGURE_SCHEMAS, coerceParams, type ParamField } from '../lib/figureSchemas'
+import { coerceParams, visibleFields, blankLabel, fieldOptions, type ParamField } from '../lib/figureSchemas'
 import { standaloneSvg, downloadText } from '../lib/svgExport'
 import { permuteHeatmap } from '../lib/enrichmentOrder'
 import EnrichmentHeatmapFigure from './figures/EnrichmentHeatmapFigure'
 import EnrichmentNetworkFigure from './figures/EnrichmentNetworkFigure'
 import CompositionBarplotFigure from './figures/CompositionBarplotFigure'
 import ExpressionHeatmapFigure, { heatmapLegendFor } from './figures/ExpressionHeatmapFigure'
-import CnvHeatmapFigure, { cnvHeatmapLegendFor } from './figures/CnvHeatmapFigure'
+import { CnvHeatmapCanvas, CnvLinesPlot, cnvPlotLegendFor } from './figures/CnvPlotFigure'
 import ExpressionDotplotFigure from './figures/ExpressionDotplotFigure'
 import NewFigureModal from './figures/NewFigureModal'
 import NumberInput from './NumberInput'
@@ -119,7 +119,7 @@ function ParamInput({ field, value, onChange, dynamicOptions }: { field: ParamFi
   }
   return (
     <>
-      <label style={styles.label} title={field.help}>{field.label}{field.type === 'nullable-number' ? ' (blank = off)' : ''}</label>
+      <label style={styles.label} title={field.help}>{field.label}{blankLabel(field)}</label>
       <NumberInput
         style={styles.input} min={field.min} max={field.max} step={field.step ?? (field.type === 'int' ? 1 : 'any')}
         value={value == null ? '' : String(value)} onChange={(e) => onChange(e.target.value)}
@@ -268,7 +268,9 @@ export default function FiguresView() {
       : d))
   }, [])
 
-  const isCanvasKind = record?.kind === 'expression_heatmap' || record?.kind === 'cnv_heatmap'
+  // The CNV plot is a canvas as a heatmap and SVG as lines; what is drawn decides.
+  const isCanvasKind = record?.kind === 'expression_heatmap'
+    || (record?.kind === 'cnv_plot' && (data as CnvPlotData | null)?.plot_type !== 'lines')
   // A saved Panels figure is drawn (and exported) in the Panels tab, not here.
   const isPanelsKind = record?.kind === 'embedding_panels'
   const [opening, setOpening] = useState(false)
@@ -296,7 +298,7 @@ export default function FiguresView() {
   const renderPng = useCallback(async (scale: number): Promise<Blob> => {
     if (isCanvasKind) {
       if (!canvasRef.current || !data) throw new Error('The figure has not drawn yet')
-      const legend = record?.kind === 'cnv_heatmap' ? cnvHeatmapLegendFor(data as CnvHeatmapData) : heatmapLegendFor(data as ExpressionHeatmapData)
+      const legend = record?.kind === 'cnv_plot' ? cnvPlotLegendFor(data as CnvPlotData) : heatmapLegendFor(data as ExpressionHeatmapData)
       return canvasToPngBlob(canvasRef.current, { scale, title, legend, background: BG })
     }
     if (!svgRef.current) throw new Error('The figure has not drawn yet')
@@ -358,14 +360,14 @@ export default function FiguresView() {
     }
   }, [record, activeSlot, refreshFigures, setActiveFigureId])
 
-  // Marker fields only mean something when the figure's rows come from a marker run.
-  const fields = record ? FIGURE_SCHEMAS[record.kind].filter((f) => !f.whenInput || Boolean(record.inputs[f.whenInput])) : []
+  // The payload names its figure and kind; anything else is stale and not drawn.
+  const dataMatchesKind = Boolean(data && record && data.figure_id === record.id && data.kind === record.kind)
+  const liveData = dataMatchesKind ? (data as unknown as Record<string, unknown>) : null
+  // Marker fields need a marker run; a CNV plot's heatmap-only fields need the heatmap.
+  const fields = record ? visibleFields(record.kind, coerced, record.inputs as Record<string, unknown>, liveData) : []
   const provenanceSteps = record ? steps.filter((s) => record.provenance.steps.includes(s.index)) : []
   const createdStep = record?.provenance.created_step != null ? steps.find((s) => s.index === record.provenance.created_step) : undefined
 
-  // The payload names its figure and kind; anything else is stale and not drawn.
-  const dataMatchesKind = Boolean(data && record && data.figure_id === record.id && data.kind === record.kind)
-  const dynamicOptions = data && 'b_categories' in data ? (data as CrosstabData).b_categories : undefined
   const renderer = record && data && dataMatchesKind ? (
     record.kind === 'enrichment_heatmap' ? (
       <EnrichmentHeatmapFigure ref={svgRef} data={data as EnrichmentHeatmapData} params={coerced} title={title} width={plotWidth} background={BG} onReorder={reorderEnrichment} />
@@ -373,11 +375,15 @@ export default function FiguresView() {
       <EnrichmentNetworkFigure ref={svgRef} data={data as EnrichmentNetworkData} params={coerced} title={title} width={plotWidth} height={Math.max(360, Math.round(plotWidth * 0.66))} background={BG} />
     ) : record.kind === 'composition_barplot' ? (
       <CompositionBarplotFigure ref={svgRef} data={data as CrosstabData} config={paramsToBarplotConfig(coerced)} width={plotWidth} height={Math.max(360, Math.round(plotWidth * 0.6))} title={title} legend="inline" background={BG} />
-    ) : record.kind === 'cnv_heatmap' ? (
-      <div>
-        <div style={{ fontSize: '13px', color: '#eee', fontWeight: 600, marginBottom: '6px' }}>{title}</div>
-        <CnvHeatmapFigure ref={canvasRef} data={data as CnvHeatmapData} legends="inline" />
-      </div>
+    ) : record.kind === 'cnv_plot' ? (
+      (data as CnvPlotData).plot_type === 'lines' ? (
+        <CnvLinesPlot ref={svgRef} data={data as CnvPlotData} title={title} width={plotWidth} background={BG} />
+      ) : (
+        <div>
+          <div style={{ fontSize: '13px', color: '#eee', fontWeight: 600, marginBottom: '6px' }}>{title}</div>
+          <CnvHeatmapCanvas ref={canvasRef} data={data as CnvPlotData} legends="inline" />
+        </div>
+      )
     ) : record.kind === 'embedding_panels' ? (
       <PanelsFigureSummary data={data as PanelsSummaryData} title={title} onOpen={openInPanels} opening={opening} />
     ) : record.kind === 'expression_dotplot' ? (
@@ -414,7 +420,7 @@ export default function FiguresView() {
 
       <div style={styles.canvas}>
         <div style={styles.toolbar}>
-          <button style={{ ...styles.button, ...(!record || !data || isCanvasKind || isPanelsKind ? styles.disabled : {}) }} disabled={!record || !data || isCanvasKind || isPanelsKind} onClick={exportSvg} title={isPanelsKind ? 'Open it in Panels to export' : isCanvasKind ? 'The expression heatmap is a canvas: PNG only' : 'Vector export'}>Export SVG</button>
+          <button style={{ ...styles.button, ...(!record || !data || isCanvasKind || isPanelsKind ? styles.disabled : {}) }} disabled={!record || !data || isCanvasKind || isPanelsKind} onClick={exportSvg} title={isPanelsKind ? 'Open it in Panels to export' : isCanvasKind ? 'A heatmap is a canvas: PNG only' : 'Vector export'}>Export SVG</button>
           <button style={{ ...styles.button, ...(!record || !data || isPanelsKind ? styles.disabled : {}) }} disabled={!record || !data || isPanelsKind} onClick={exportPng} title={isPanelsKind ? 'Open it in Panels to export' : undefined}>Export PNG</button>
           <select style={{ ...styles.select, width: '64px' }} value={pngScale} onChange={(e) => setPngScale(Number(e.target.value))} title="PNG scale">
             {[1, 2, 3, 4].map((s) => <option key={s} value={s}>{s}×</option>)}
@@ -450,7 +456,7 @@ export default function FiguresView() {
             {fields.map((f) => f.type === 'order' ? (
               <OrderLine key={f.name} field={f} value={form[f.name]} onClear={() => setForm((prev) => ({ ...prev, [f.name]: null, ...(f.resets ? { [f.resets.name]: f.resets.value } : {}) }))} />
             ) : (
-              <ParamInput key={f.name} field={f} value={form[f.name]} dynamicOptions={dynamicOptions} onChange={(v) => setForm((prev) => ({ ...prev, [f.name]: v }))} />
+              <ParamInput key={f.name} field={f} value={form[f.name]} dynamicOptions={f.optionsFrom ? fieldOptions(f, liveData, form[f.name]) : undefined} onChange={(v) => setForm((prev) => ({ ...prev, [f.name]: v }))} />
             ))}
             <div style={{ display: 'flex', gap: '6px', marginTop: '12px' }}>
               <button style={{ ...styles.button, ...styles.success, ...(!dirty || busy ? styles.disabled : {}) }} disabled={!dirty || busy} onClick={save}>Save</button>

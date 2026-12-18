@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { FIGURE_SCHEMAS, coerceParams } from './figureSchemas'
+import { FIGURE_SCHEMAS, coerceParams, visibleFields, fieldOptions, blankLabel } from './figureSchemas'
 
 // A literal copy of backend/skopia/config.yaml `figures:` — the schema must
 // name exactly the params the backend accepts, or a form field would 400.
@@ -18,7 +18,10 @@ const BACKEND_DEFAULTS: Record<string, Record<string, unknown>> = {
     marker_top_n: 5, marker_min_pct_in: null, marker_max_pct_out: null, marker_min_log2fc: null, marker_max_padj: null, marker_rank_by: 'score',
     gene_set_scoring_method: 'mean', gene_set_per_gene_norm: 'zscore_mad', gene_set_per_gene_clip: 1.0, gene_set_aggregation: 'mean',
   },
-  cnv_heatmap: { row_mode: 'cells', max_rows: 400, group_order: 'cnv_score', vmax: null, colormap: 'rdbu' },
+  cnv_plot: {
+    plot_type: 'heatmap', genome_axis: 'x', group_by: null, nest_clones: true, min_cells: 10,
+    row_mode: 'cells', max_rows: 400, group_order: 'cnv_score', vmax: null, colormap: 'rdbu',
+  },
   expression_dotplot: {
     marker_top_n: 5, marker_min_pct_in: null, marker_max_pct_out: null, marker_min_log2fc: null, marker_max_padj: null, marker_rank_by: 'score',
     color_by: 'mean', standard_scale: 'none', expression_cutoff: 0.0, gene_ordering: 'as_provided', group_ordering: 'as_given',
@@ -68,5 +71,56 @@ describe('coerceParams', () => {
     const out = coerceParams('enrichment_heatmap', { top_n: '3.7', padj_max: '0.1', vmax: '', show_values: true, cell_size: 12.4, value: 'nes' })
     expect(out).toEqual({ top_n: 4, padj_max: 0.1, vmax: null, show_values: true, cell_size: 12, value: 'nes' })
     expect(coerceParams('enrichment_network', { seed: -3, set_edge_jaccard: '0.4' })).toEqual({ seed: 0, set_edge_jaccard: 0.4 })
+  })
+})
+
+describe('visibleFields for a CNV plot', () => {
+  const names = (params: Record<string, unknown>, data: Record<string, unknown> | null) =>
+    visibleFields('cnv_plot', params, {}, data).map((f) => f.name)
+  it('shows the heatmap-only fields only for a heatmap', () => {
+    const heat = names({ plot_type: 'heatmap' }, { clone_column: 'cnv_clone' })
+    expect(heat).toEqual(expect.arrayContaining(['row_mode', 'max_rows', 'colormap', 'nest_clones']))
+    const lines = names({ plot_type: 'lines' }, { clone_column: 'cnv_clone' })
+    expect(lines).not.toContain('row_mode')
+    expect(lines).not.toContain('max_rows')
+    expect(lines).not.toContain('colormap')
+    expect(lines).toEqual(expect.arrayContaining(['plot_type', 'genome_axis', 'group_by', 'group_order', 'vmax']))
+  })
+  it('offers clone nesting only when the run called clones', () => {
+    expect(names({ plot_type: 'heatmap' }, { clone_column: null })).not.toContain('nest_clones')
+    // Before the first data arrives nothing is known; keep the field.
+    expect(names({ plot_type: 'heatmap' }, null)).toContain('nest_clones')
+  })
+  it('still gates the marker fields on the marker_key input', () => {
+    const f = visibleFields('expression_dotplot', {}, {}, null).map((x) => x.name)
+    expect(f).not.toContain('marker_top_n')
+    expect(visibleFields('expression_dotplot', {}, { marker_key: 'markers_x' }, null).map((x) => x.name)).toContain('marker_top_n')
+  })
+})
+
+describe('fieldOptions', () => {
+  it('reads live options from the data the field names', () => {
+    const groupBy = FIGURE_SCHEMAS.cnv_plot.find((f) => f.name === 'group_by')!
+    expect(fieldOptions(groupBy, { label_columns: ['leiden', 'sample'] })).toEqual(['leiden', 'sample'])
+    expect(fieldOptions(groupBy, null)).toEqual([])
+    const shareOf = FIGURE_SCHEMAS.composition_barplot.find((f) => f.name === 'share_of')!
+    expect(fieldOptions(shareOf, { b_categories: ['a', 'b'] })).toEqual(['a', 'b'])
+  })
+  it('keeps a saved choice the data no longer lists, so the select shows it', () => {
+    const groupBy = FIGURE_SCHEMAS.cnv_plot.find((f) => f.name === 'group_by')!
+    expect(fieldOptions(groupBy, { label_columns: ['leiden'] }, 'sample')).toEqual(['leiden', 'sample'])
+  })
+})
+
+describe('blankLabel', () => {
+  const field = (kind: string, name: string) => FIGURE_SCHEMAS[kind as keyof typeof FIGURE_SCHEMAS].find((f) => f.name === name)!
+  it('says what a blank limit means instead of calling it off', () => {
+    expect(blankLabel(field('cnv_plot', 'vmax'))).toBe(' (blank = automatic)')
+    expect(blankLabel(field('expression_dotplot', 'vmax'))).toBe(' (blank = automatic)')
+    expect(blankLabel(field('expression_dotplot', 'dot_max'))).toBe(' (blank = 1.0)')
+  })
+  it('keeps off for a filter or an option a blank turns off', () => {
+    expect(blankLabel(field('enrichment_heatmap', 'collapse_jaccard'))).toBe(' (blank = off)')
+    expect(blankLabel(field('cnv_plot', 'min_cells'))).toBe('')
   })
 })

@@ -7911,8 +7911,8 @@ class DataAdaptor:
         'composition_barplot': ('order', 'share_of', 'normalize', 'min_cells', 'show_values'),
         'expression_heatmap': ('cell_ordering', 'gene_ordering', 'aggregate_gene_sets', 'n_bins', 'group_columns', 'scale_rows')
                               + _MARKER_PARAM_KEYS + _GENE_SET_SCORING_KEYS,
-        'cnv_plot': ('plot_type', 'genome_axis', 'group_by', 'nest_clones', 'row_mode', 'max_rows', 'group_order',
-                     'vmax', 'colormap'),
+        'cnv_plot': ('plot_type', 'genome_axis', 'group_by', 'nest_clones', 'min_cells', 'row_mode', 'max_rows',
+                     'group_order', 'vmax', 'colormap'),
         'expression_dotplot': _MARKER_PARAM_KEYS + ('color_by', 'standard_scale', 'expression_cutoff', 'gene_ordering',
                                                     'group_ordering', 'swap_axes', 'colormap', 'vmax', 'dot_max',
                                                     'background'),
@@ -8244,6 +8244,8 @@ class DataAdaptor:
         clone nesting now does; any other column was drawn without clones."""
         inputs = dict(inputs or {})
         params = dict(params or {})
+        # Every group was drawn before the floor existed.
+        params.setdefault('min_cells', 1)
         obs_column = inputs.pop('obs_column', None) or None
         if obs_column and obs_column == f"{inputs.get('key')}_clone":
             params.setdefault('group_by', None)
@@ -8284,6 +8286,10 @@ class DataAdaptor:
             raise ValueError(f"genome_axis must be one of {cnv_mod.GENOME_AXES}")
         if not isinstance(params.get('nest_clones'), bool):
             raise ValueError('nest_clones must be true or false')
+        min_cells = params.get('min_cells')
+        if isinstance(min_cells, bool) or not isinstance(min_cells, (int, float)) or int(min_cells) != min_cells \
+                or min_cells < 1:
+            raise ValueError(f'min_cells must be a whole number of at least 1; got {min_cells!r}')
         group_by = params.get('group_by')
         if group_by is not None:
             if group_by not in self.adata.obs.columns:
@@ -8847,7 +8853,7 @@ class DataAdaptor:
                 # A line is a group's mean, whatever the heatmap's row mode says.
                 row_mode='groups' if plot_type == 'lines' else str(params['row_mode']),
                 max_rows=int(params['max_rows']), vmax=params.get('vmax'),
-                chromosomes=self._cnv_store()[key]['chromosomes'])
+                chromosomes=self._cnv_store()[key]['chromosomes'], min_cells=int(params['min_cells']))
             out['levels'] = []
             for depth, c in enumerate(columns):
                 present = list(dict.fromkeys(lv[depth] for lv in out['row_levels']))
@@ -8857,7 +8863,14 @@ class DataAdaptor:
                 out['levels'].append({'column': c, 'labels': present,
                                       'colors': {lab: by_cat[lab] for lab in present if lab in by_cat}
                                       if by_cat is not None else None})
+            if plot_type == 'lines' and params.get('vmax') is None and out['matrix']:
+                # The heatmap's 99th percentile saturates the strongest events,
+                # which a colour bar tolerates; a line clipped flat hides its height.
+                peak = float(np.max(np.abs(np.asarray(out['matrix']))))
+                if peak > 0:
+                    out['vmax'] = peak * 1.05
             out['clone_column'] = clone_col
+            out['min_cells'] = int(params['min_cells'])
             out['label_columns'] = [str(c) for c in self.adata.obs.columns
                                     if self._obs_kind(self.adata.obs[c]) in self._LABEL_KINDS]
             out['plot_type'] = plot_type

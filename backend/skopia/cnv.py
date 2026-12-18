@@ -498,7 +498,8 @@ def clone_summary(clones: np.ndarray, score: np.ndarray, chrom_means: np.ndarray
 # ---------------------------------------------------------------------------
 
 def plot_data(M: np.ndarray, *, levels: Sequence[tuple[np.ndarray, Sequence[str]]] | None, group_order: str,
-              row_mode: str, max_rows: int, vmax: float | None, chromosomes: list[dict[str, Any]]) -> dict[str, Any]:
+              row_mode: str, max_rows: int, vmax: float | None, chromosomes: list[dict[str, Any]],
+              min_cells: int = 1) -> dict[str, Any]:
     """Rows × windows for the CNV plot, heatmap or lines.
 
     ``levels`` are the grouping columns, outermost first, each as (per-cell
@@ -509,7 +510,10 @@ def plot_data(M: np.ndarray, *, levels: Sequence[tuple[np.ndarray, Sequence[str]
     each group gets rows in proportion to its size, at least one; cells inside
     a group are ordered by burden so a bin averages like with like) or one
     mean row per group (``groups``, what a line plot draws). NaN rows (cells
-    outside the run's mask) are left out.
+    outside the run's mask) are left out, and so are groups of fewer than
+    ``min_cells`` cells (listed in ``dropped_groups``): with clones nested in
+    a group, the few cells a clone shares with another group are routine,
+    and the mean of one cell would dominate its panel.
     """
     from skopia.heatmap import GROUP_SEPARATOR, nested_codes  # noqa: PLC0415
 
@@ -544,6 +548,16 @@ def plot_data(M: np.ndarray, *, levels: Sequence[tuple[np.ndarray, Sequence[str]
         groups = [(list(combos[i]), codes == i) for i in order]
     else:
         groups = [([], np.ones(M.shape[0], dtype=bool))]
+    dropped: list[dict[str, Any]] = []
+    if levels:
+        kept = []
+        for labs, m in groups:
+            n = int(m.sum())
+            if 0 < n < int(min_cells):
+                dropped.append({'name': GROUP_SEPARATOR.join(labs), 'levels': labs, 'n_cells': n})
+            else:
+                kept.append((labs, m))
+        groups = kept
     max_rows = int(max(1, max_rows))
     matrix: list[list[float]] = []
     row_labels: list[str] = []
@@ -586,7 +600,8 @@ def plot_data(M: np.ndarray, *, levels: Sequence[tuple[np.ndarray, Sequence[str]
         'row_levels': row_levels,
         'row_n_cells': row_n_cells,
         'groups': group_rows,
+        'dropped_groups': dropped,
         'column_groups': [dict(c) for c in chromosomes],
-        'n_cells': int(M.shape[0]),
+        'n_cells': int(sum(g['n_cells'] for g in group_rows)),
         'vmax': float(vmax),
     }

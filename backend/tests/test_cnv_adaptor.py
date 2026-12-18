@@ -254,7 +254,7 @@ def test_the_record_step_and_its_notebook_code():
 # ---------- figure kind ----------
 
 PLOT_DEFAULTS = {'plot_type': 'heatmap', 'genome_axis': 'x', 'group_by': None, 'nest_clones': True,
-                 'row_mode': 'cells', 'max_rows': 400, 'group_order': 'cnv_score', 'vmax': None, 'colormap': 'rdbu'}
+                 'min_cells': 10, 'row_mode': 'cells', 'max_rows': 400, 'group_order': 'cnv_score', 'vmax': None, 'colormap': 'rdbu'}
 
 
 def test_cnv_plot_figure_create_and_data():
@@ -294,7 +294,7 @@ def test_cnv_plot_nests_clones_inside_the_chosen_group():
     assert all(len(lv) == 2 for lv in data['row_levels'])
     outer = [lv[0] for lv in data['row_levels']]
     assert outer == sorted(outer, key=outer.index)  # each group's rows contiguous
-    assert sum(g['n_cells'] for g in data['groups']) == N_CELLS
+    assert sum(g['n_cells'] for g in data['groups'] + data['dropped_groups']) == N_CELLS
     by_cat = dict(zip(a.adata.obs['group'].cat.categories, a.adata.uns['group_colors']))
     assert data['levels'][0]['colors'] == {k: by_cat[k] for k in data['levels'][0]['labels']}
     # Off, or grouping by the clones themselves: one level.
@@ -324,6 +324,15 @@ def test_cnv_plot_lines_are_one_mean_per_group_and_echo_the_orientation():
                           params={'plot_type': 'lines', 'genome_axis': 'y', 'group_by': 'group'})
     data = a.figure_data(rec['id'])
     assert data['plot_type'] == 'lines' and data['genome_axis'] == 'y'
+    # A heatmap's colour limit may saturate; a line clipped flat hides its height.
+    peak = max(abs(v) for row in data['matrix'] for v in row)
+    assert data['vmax'] >= peak
+    heat = a.figure_data(rec['id'], params_override={'plot_type': 'heatmap', 'row_mode': 'groups'})
+    assert heat['vmax'] < peak
+    # Stray cells a clone shares with another group are left out, and named.
+    assert all(g['n_cells'] >= 10 for g in data['groups'])
+    assert all(g['n_cells'] < 10 for g in data['dropped_groups'])
+    assert sum(g['n_cells'] for g in data['groups'] + data['dropped_groups']) == N_CELLS
     # row_mode stays 'cells' in the record, but a line is a group mean.
     assert len(data['matrix']) == len(data['groups']) == len(set(map(tuple, data['row_levels'])))
 
@@ -335,6 +344,7 @@ def test_cnv_plot_validation_and_missing_inputs():
     _run(a)
     for bad, match in [({'row_mode': 'sideways'}, 'row_mode'), ({'plot_type': 'pie'}, 'plot_type'),
                        ({'genome_axis': 'z'}, 'genome_axis'), ({'group_by': 'nope'}, 'group_by'),
+                       ({'min_cells': 0}, 'min_cells'),
                        ({'group_by': 'cnv_score'}, 'label column')]:
         with pytest.raises(ValueError, match=match):
             a.create_figure('cnv_plot', inputs={'key': 'cnv'}, params=bad)
@@ -368,6 +378,7 @@ def test_a_cnv_heatmap_request_makes_a_cnv_plot_that_draws_as_before():
     assert clone['params']['group_by'] is None and clone['params']['nest_clones'] is True
     other = a.create_figure('cnv_heatmap', inputs={'key': 'cnv', 'obs_column': 'group'})
     assert other['params']['group_by'] == 'group' and other['params']['nest_clones'] is False
+    assert other['params']['min_cells'] == 1 and clone['params']['min_cells'] == 1
     plain = a.create_figure('cnv_heatmap', inputs={'key': 'cnv'})
     assert plain['params']['group_by'] is None and plain['params']['nest_clones'] is False
     assert a.figure_data(plain['id'])['levels'] == []
@@ -391,6 +402,8 @@ def test_cnv_heatmap_records_in_a_file_are_migrated_on_load():
     assert fig['inputs'] == {'key': 'cnv', 'cells': None}
     assert fig['params']['group_by'] == 'group' and fig['params']['nest_clones'] is False
     assert fig['params']['row_mode'] == 'groups'
+    # Every group was drawn before the floor existed; a migrated figure keeps that.
+    assert fig['params']['min_cells'] == 1
     assert b.figure_data('fig_9')['row_groups'] == list(a.adata.obs['group'].cat.categories)
     kept = b.get_figure('fig_10')
     assert kept['title'] == 'My CNV figure' and kept['params']['nest_clones'] is True

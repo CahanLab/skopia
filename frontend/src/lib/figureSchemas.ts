@@ -13,15 +13,22 @@ export interface ParamField {
   /** 'order': a dragged order (a list of names) set by interacting with the
    *  plot, not typed; the form shows a line with a clear button. */
   type: 'number' | 'int' | 'select' | 'bool' | 'nullable-number' | 'color' | 'order'
+  /** What a blank nullable number means, shown after the label; default 'off'. */
+  blank?: string
   min?: number
   max?: number
   step?: number
   options?: ParamOption[]
-  /** Options that only the live data knows (the crosstab's column-B categories). */
-  optionsFrom?: 'b_categories'
+  /** Options that only the live data knows: the crosstab's column-B
+   *  categories, or the label columns a CNV plot can group by. */
+  optionsFrom?: 'b_categories' | 'label_columns'
   help?: string
   /** Shown only when the figure's inputs carry this key (the marker fields need a marker run). */
   whenInput?: 'marker_key'
+  /** Shown only while another param has this value (the heatmap-only fields of a CNV plot). */
+  showIf?: { param: string; equals: string }
+  /** Hidden when the figure's data says this key is null (clone nesting without clones). */
+  whenData?: 'clone_column'
   /** 'order' fields: the ordering param that 'clear' sets back, and to what. */
   resets?: { name: string; value: string }
 }
@@ -65,7 +72,7 @@ export const FIGURE_SCHEMAS: Record<FigureKind, ParamField[]> = {
     { name: 'col_order', label: 'Column order', type: 'select', options: [{ value: 'input', label: 'as given' }, { value: 'cluster', label: 'hierarchical' }, { value: 'custom', label: 'custom (dragged)' }], help: 'Drag a column label in the plot to move it.' },
     { name: 'col_custom_order', label: 'Columns', type: 'order', resets: { name: 'col_order', value: 'input' } },
     { name: 'colormap', label: 'Colours', type: 'select', options: COLORMAP_OPTIONS },
-    { name: 'vmax', label: 'Colour limit (±)', type: 'nullable-number', min: 0, step: 0.5, help: 'Blank = the data maximum.' },
+    { name: 'vmax', label: 'Colour limit (±)', type: 'nullable-number', blank: 'automatic', min: 0, step: 0.5, help: 'Blank = the data maximum.' },
     { name: 'show_values', label: 'Show values', type: 'bool' },
     { name: 'label_max_chars', label: 'Label length', type: 'int', min: 8, max: 120 },
     { name: 'cell_size', label: 'Cell size (px)', type: 'int', min: 6, max: 40 },
@@ -109,16 +116,21 @@ export const FIGURE_SCHEMAS: Record<FigureKind, ParamField[]> = {
     { name: 'group_ordering', label: 'Group order', type: 'select', options: [{ value: 'as_given', label: 'as given' }, { value: 'cluster', label: 'cluster groups by expression profile' }], help: 'As given: the column\'s own order, or the chosen groups\' order. Cluster: average-linkage on the per-gene standardised means.' },
     { name: 'swap_axes', label: 'Genes as rows', type: 'bool', help: 'Off: groups as rows and genes as columns, scanpy\'s layout.' },
     { name: 'colormap', label: 'Colours', type: 'select', options: [{ value: 'viridis', label: 'viridis' }, { value: 'reds', label: 'white – red' }, { value: 'rdbu', label: 'blue – white – red' }] },
-    { name: 'vmax', label: 'Colour limit', type: 'nullable-number', min: 0, step: 0.5, help: 'Blank = the data maximum.' },
-    { name: 'dot_max', label: 'Largest dot at fraction', type: 'nullable-number', min: 0.05, max: 1, step: 0.05, help: 'Blank = 1.0 (a dot fills its cell when every cell in the group expresses).' },
+    { name: 'vmax', label: 'Colour limit', type: 'nullable-number', blank: 'automatic', min: 0, step: 0.5, help: 'Blank = the data maximum.' },
+    { name: 'dot_max', label: 'Largest dot at fraction', type: 'nullable-number', blank: '1.0', min: 0.05, max: 1, step: 0.05, help: 'Blank = 1.0 (a dot fills its cell when every cell in the group expresses).' },
     { name: 'background', label: 'Background', type: 'color', help: 'Also the exported file\'s background. Text and grid lines turn dark on a light colour.' },
   ],
-  cnv_heatmap: [
-    { name: 'row_mode', label: 'Rows', type: 'select', options: [{ value: 'cells', label: 'cells, binned within each group' }, { value: 'groups', label: 'one mean row per group' }] },
-    { name: 'max_rows', label: 'Max rows', type: 'int', min: 1, max: 2000, help: 'Rows across all groups; each group gets rows in proportion to its size, at least one.' },
-    { name: 'group_order', label: 'Group order', type: 'select', options: [{ value: 'cnv_score', label: 'by CNV score (quietest first)' }, { value: 'category', label: 'category order' }] },
-    { name: 'vmax', label: 'Colour limit (±)', type: 'nullable-number', min: 0, step: 0.1, help: 'Blank = the 99th percentile of |value|.' },
-    { name: 'colormap', label: 'Colours', type: 'select', options: COLORMAP_OPTIONS },
+  cnv_plot: [
+    { name: 'plot_type', label: 'Plot', type: 'select', options: [{ value: 'heatmap', label: 'heatmap' }, { value: 'lines', label: 'lines (one per group)' }] },
+    { name: 'genome_axis', label: 'Genome along', type: 'select', options: [{ value: 'x', label: 'x axis (left to right)' }, { value: 'y', label: 'y axis (top to bottom)' }] },
+    { name: 'group_by', label: 'Group cells by', type: 'select', optionsFrom: 'label_columns', help: 'A label .obs column; each group is its cells\' mean. Blank = no grouping.' },
+    { name: 'nest_clones', label: 'Clones inside each group', type: 'bool', whenData: 'clone_column', help: 'The run\'s clones, nested in the chosen group (or on their own without one).' },
+    { name: 'min_cells', label: 'Leave out groups under (cells)', type: 'int', min: 1, max: 100000, help: 'A clone shares a few stray cells with other groups; the mean of one cell is noise. The plot names what it left out. 1 = draw every group.' },
+    { name: 'row_mode', label: 'Rows', type: 'select', showIf: { param: 'plot_type', equals: 'heatmap' }, options: [{ value: 'cells', label: 'cells, binned within each group' }, { value: 'groups', label: 'one mean row per group' }] },
+    { name: 'max_rows', label: 'Max rows', type: 'int', min: 1, max: 2000, showIf: { param: 'plot_type', equals: 'heatmap' }, help: 'Rows across all groups; each group gets rows in proportion to its size, at least one.' },
+    { name: 'group_order', label: 'Group order', type: 'select', options: [{ value: 'cnv_score', label: 'by CNV score (quietest first)' }, { value: 'category', label: 'column order' }] },
+    { name: 'vmax', label: 'Value limit (±)', type: 'nullable-number', blank: 'automatic', min: 0, step: 0.1, help: 'Colour limit of the heatmap, axis limit of the lines. Blank = the 99th percentile of |value| for the heatmap, the largest value for the lines.' },
+    { name: 'colormap', label: 'Colours', type: 'select', showIf: { param: 'plot_type', equals: 'heatmap' }, options: COLORMAP_OPTIONS },
   ],
   // Edited in the Panels tab (lib/panelsFigureRecord), never in this form.
   embedding_panels: [],
@@ -149,4 +161,33 @@ export function coerceParams(kind: FigureKind, raw: Record<string, unknown>): Re
     out[name] = n
   }
   return out
+}
+
+/** The fields the form shows for a figure: marker fields need a marker run,
+ *  heatmap-only fields need the heatmap, and clone nesting needs clones.
+ *  ``data`` is null until the first preview arrives; nothing is hidden on
+ *  its account then. */
+export function visibleFields(kind: FigureKind, params: Record<string, unknown>, inputs: Record<string, unknown>,
+                              data: Record<string, unknown> | null): ParamField[] {
+  return FIGURE_SCHEMAS[kind].filter((f) => {
+    if (f.whenInput && !inputs[f.whenInput]) return false
+    if (f.showIf && String(params[f.showIf.param] ?? '') !== f.showIf.equals) return false
+    if (f.whenData && data && data[f.whenData] == null) return false
+    return true
+  })
+}
+
+/** A live select's options from the figure's data, keeping the current value
+ *  listed when the data no longer offers it (a renamed column) so the select
+ *  shows what is saved rather than silently blank. */
+export function fieldOptions(field: ParamField, data: Record<string, unknown> | null, current?: unknown): string[] {
+  const raw = field.optionsFrom && data ? data[field.optionsFrom] : undefined
+  const out = Array.isArray(raw) ? raw.map(String) : []
+  if (current != null && current !== '' && !out.includes(String(current))) out.push(String(current))
+  return out
+}
+
+/** The note after a field's label saying what leaving it blank does. */
+export function blankLabel(field: ParamField): string {
+  return field.type === 'nullable-number' ? ` (blank = ${field.blank ?? 'off'})` : ''
 }

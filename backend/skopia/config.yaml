@@ -286,10 +286,11 @@ figures:
     genome_axis: x                  # x (windows left to right) | y (windows top to bottom)
     group_by: null                  # a label .obs column the cells are averaged by; null = no grouping
     nest_clones: true               # clones (<key>_clone, when the run called them) inside each group
+    min_cells: 10                   # groups with fewer cells are left out (and named); a one-cell mean is noise
     row_mode: cells                 # heatmap: cells (binned within each group) | groups (one mean row per group)
     max_rows: 400                   # rows across all groups; each group gets rows in proportion, at least one
     group_order: cnv_score          # cnv_score (quietest group first) | category
-    vmax: null                      # symmetric colour (heatmap) or value (lines) limit; null = 99th percentile of |value|
+    vmax: null                      # symmetric colour (heatmap) or value (lines) limit; null = 99th percentile of |value| (heatmap), the largest (lines)
     colormap: rdbu                  # heatmap: rdbu|prgn|roma
   # A Panels-tab figure saved as a spec (edited in the Panels tab, not the
   # Figures form). panels must hold rows*cols entries, so a create sends them.
