@@ -1,6 +1,6 @@
 # Expression heatmaps and dot plots
 
-The **Expression** tab draws genes against cells: a heatmap with genes (or gene-set scores) as rows and cells or bins of cells as columns, or a scanpy-style dot plot of genes against the groups of a category column. Use it to see where a program turns on along an ordering, or which markers separate your clusters.
+The **Expression** tab draws genes against cells: a heatmap with genes (or gene-set scores) as rows and cells or bins of cells as columns, or a scanpy-style dot plot of genes against the groups of a category column. Use it to see where a program turns on along an ordering, or which markers separate your clusters. Its third mode, **Trend**, plots expression against a cell position and finds genes that follow a drawn pattern; it has [its own page](trends.md).
 
 !!! where "Where to find it"
     The **Expression** tab above the plot, then **Settings** in its toolbar. The settings modal is called **Expression Plot Settings**. **Plot…** in Find Marker Genes (**Analyze → Cells → DEG**) and **Show heatmap** in the gene-clustering results open the tab already configured.
@@ -190,4 +190,5 @@ The Expression tab itself writes nothing to the AnnData. **Save as figure** adds
 - [Gene sets](../genes/gene-sets.md)
 - [Display settings and highlights](../viewing/display.md)
 - [Lines and trajectories](../analyze/trajectories.md)
+- [Expression trends and template matching](trends.md)
 - [The Figures tab](figures.md)

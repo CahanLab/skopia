@@ -29,6 +29,7 @@ Each figure records the identity of the runs it reads. If an input is deleted or
 | `composition_barplot` | Composition barplot | **Save as figure** in the [Barplot tab](barplot.md) | SVG, PNG |
 | `expression_heatmap` | Expression heatmap | **Save as figure** in the [Expression tab](expression.md) (heatmap) | PNG only (drawn on a canvas) |
 | `expression_dotplot` | Dot plot | **Save as figure** in the [Expression tab](expression.md) (dot plot) | SVG, PNG |
+| `expression_trend` | Trend plot | **Save as figure** in the [Expression tab](trends.md) (trend) | SVG, PNG |
 | `cnv_plot` | CNV plot | **CNV plot…** in the [copy-number tool](../analyze/cnv.md) | Heatmap: PNG only (drawn on a canvas). Lines: SVG, PNG |
 | `embedding_panels` | Panels | **Save** in the [Panels tab](panels.md) | Open it in Panels to export |
 
@@ -76,6 +77,10 @@ Groups (squares) and gene sets (circles) linked by enrichment edges colored by s
 
 These carry the same options as their tabs, under the parameter names in the form: **Bar order**, **Share of**, **Normalise to 100%**, **Min cells per bar** and **Show values** for the barplot; **Cell order**, **Gene order**, **Aggregate gene sets**, the aggregate scoring options, **Bins**, **One column per group** and **Scale each row 0..1** for the heatmap; and **Dot colour**, **Scale**, **Expressing above**, **Gene order**, **Group order**, **Genes as rows**, **Colours**, **Background** for the dot plot. The dot plot figure adds **Colour limit** and **Largest dot at fraction** (the fraction that fills the largest dot). When the rows come from a marker run, **Top markers per group**, **Min % in group**, **Max % in others**, **Max adjusted p** and **Rank by** select from the stored ranking without re-running the test. See [Expression heatmaps and dot plots](expression.md) and [Composition barplots](barplot.md).
 
+### Expression trend
+
+Expression against a cell position, as drawn in the [Expression tab's trend mode](trends.md). The inputs (the gene sets, single genes, x axis and cells) are fixed when the figure is saved; the form holds the rest: **Points along x** (`window` or `bins`), **Windows**, **Cells per window (fraction)**, **Bins**, **Bins of**, **Leave a gap under (cells)**, **Split by** (label columns, as chips), **Sets drawn as**, **Panels**, **y**, **Band**, **Show cells**, **Background** and the set scoring options, whose defaults are Display's. A figure whose line, column or embedding was deleted reports it as missing rather than drawing another axis. The template of a match is not part of the figure.
+
 ### CNV plot
 
 Inferred copy number along the genome, as a heatmap (cells binned within each group, or one mean row per group) or as lines (one mean per group, a panel per outer group). Parameters: **Plot** (`heatmap` or `lines`), **Genome along** (`x` or `y`), **Group cells by** (any label column), **Clones inside each group** (on), **Leave out groups under (cells)** (10; the plot names the groups it left out), **Rows** and **Max rows** (heatmap), **Group order** (`cnv_score`, quietest group first, or `category`, the column order), **Value limit (±)** (blank: the 99th percentile of the absolute value for the heatmap, the largest value for the lines) and **Colours** (heatmap). Files saved with the earlier `cnv_heatmap` kind open as CNV plots. See [Copy-number inference](../analyze/cnv.md#cnv-plot).
@@ -120,6 +125,7 @@ The default parameters of each kind live under `figures:` in the config file, on
 ## Related
 
 - [Expression heatmaps and dot plots](expression.md)
+- [Expression trends and template matching](trends.md)
 - [Composition barplots](barplot.md)
 - [Panels](panels.md)
 - [Enrichment (ORA and GSEA)](../genes/enrichment.md)
