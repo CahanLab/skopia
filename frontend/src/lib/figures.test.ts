@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { defaultTitle, divergingColor, truncate, figureFilename, figureInk, labelLeaderStroke, type FigureRecord } from './figures'
+import { defaultTitle, divergingColor, truncate, figureFilename, figureInk, labelLeaderStroke, trendFigureFromConfig, type FigureRecord } from './figures'
+import { TREND_DEFAULTS } from './trends'
 
 const rec = (over: Partial<FigureRecord> = {}): FigureRecord => ({
   id: 'fig_3', kind: 'enrichment_heatmap', title: 'Programs by cluster', caption: '', created_at: 't', updated_at: 't',
@@ -171,5 +172,31 @@ describe('labelLeaderStroke', () => {
   it('keeps the light line for anything that is not hex', () => {
     expect(labelLeaderStroke('white')).toBe('rgba(255,255,255,0.55)')
     expect(labelLeaderStroke(undefined)).toBe('rgba(255,255,255,0.55)')
+  })
+})
+
+describe('trendFigureFromConfig', () => {
+  const cfg = {
+    selectedGeneSets: [{ name: 'S', genes: ['a', 'b'] }], plotType: 'trend' as const,
+    cellOrdering: 'none', obsColumn: null, lineName: null, geneOrdering: 'as_provided', aggregateGeneSets: false, nBins: 50,
+    trend: {
+      position: { source: 'line' as const, lines: [{ name: 'L1' }, { name: 'L2', reversed: true }], measure: 'position' as const },
+      genes: ['Sox2'], params: { ...TREND_DEFAULTS, split_by: ['stage'] },
+    },
+  }
+  it('freezes each line\'s cells and the mask, as the tab drew them', () => {
+    const body = trendFigureFromConfig(cfg, null, [1, 2, 3], (n) => (n === 'L1' ? [4, 5] : undefined), 'log1p')
+    expect(body.kind).toBe('expression_trend')
+    expect(body.inputs).toEqual({
+      gene_sets: [{ name: 'S', genes: ['a', 'b'] }], genes: ['Sox2'], transform: 'log1p', cell_subset: null, cell_indices: [1, 2, 3],
+      position: { source: 'line', measure: 'position', lines: [{ name: 'L1', reversed: false, cell_indices: [4, 5] }, { name: 'L2', reversed: true, cell_indices: null }] },
+    })
+    expect(body.params.split_by).toEqual(['stage'])
+    expect(body.params.gene_set_scoring_method).toBe('mean')
+  })
+  it('a named subset is sent by name, not as indices', () => {
+    const body = trendFigureFromConfig(cfg, 'mes', [1, 2, 3], () => undefined, null)
+    expect(body.inputs.cell_subset).toBe('mes')
+    expect(body.inputs.cell_indices).toBeNull()
   })
 })

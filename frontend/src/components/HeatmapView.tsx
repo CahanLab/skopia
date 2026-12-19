@@ -1,9 +1,10 @@
 /**
- * HeatmapView — the Heatmap tab of the center panel: a canvas expression
- * heatmap (genes × ordered cells) or an SVG scanpy-style dot plot (genes ×
+ * HeatmapView — the Expression tab of the center panel: a canvas expression
+ * heatmap (genes × ordered cells), an SVG scanpy-style dot plot (genes ×
  * groups), from gene sets and/or the top marker genes of a stored marker
- * run. Both read the same config; the plot type decides the request and the
- * renderer.
+ * run, or an SVG trend plot (expression against a cell position, from gene
+ * sets and typed genes). All read the same config; the plot type decides
+ * the request and the renderer.
  *
  * Rollback: delete this file, HeatmapConfigModal.tsx, and remove imports
  * from App.tsx plus the heatmap state from store.ts.
@@ -11,15 +12,17 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useStore, HeatmapConfig } from '../store'
-import { useDataActions, appendDataset, createFigure, fetchDotplotData } from '../hooks/useData'
-import { heatmapFigureFromConfig, dotplotFigureFromConfig, heatmapGroupsFor, groupColumnsFor, scaleRowsFor, thenByFor } from '../lib/figures'
+import { useDataActions, appendDataset, createFigure, fetchDotplotData, fetchTrendData, syncLinesToBackend } from '../hooks/useData'
+import { heatmapFigureFromConfig, dotplotFigureFromConfig, trendFigureFromConfig, heatmapGroupsFor, groupColumnsFor, scaleRowsFor, thenByFor } from '../lib/figures'
 import { heatmapCellScope } from '../lib/heatmapCells'
 import { markerSummary, normalizeHeatmapConfig, rowsFromConfig } from '../lib/markerSelection'
 import { DEFAULT_GENE_SET_SCORING, scoringParams, scoringSummary } from '../lib/geneSetScoring'
 import HeatmapConfigModal from './HeatmapConfigModal'
 import ExpressionHeatmapFigure from './figures/ExpressionHeatmapFigure'
 import ExpressionDotplotFigure from './figures/ExpressionDotplotFigure'
+import { ExpressionTrendFigure } from './figures/ExpressionTrendFigure'
 import type { ExpressionHeatmapData as HeatmapData, ExpressionDotplotData } from '../lib/figures'
+import { trendRequest, type TrendData } from '../lib/trends'
 
 // ---------------------------------------------------------------------------
 // HeatmapView (main component)
@@ -48,6 +51,22 @@ export default function HeatmapView() {
     () => heatmapCellScope(heatmapConfig?.cellIndices, activeCellMask, null).indices,
     [heatmapConfig?.cellIndices, activeCellMask],
   )
+  // A line's own cells (its selection along it, Shapes → Select cells), or
+  // undefined for every plotted cell; the backend narrows them by the mask.
+  const lineCells = useCallback((name: string) => {
+    const line = drawnLines.find((l) => l.name === name)
+    return line && line.projections.length ? line.projections.map((p) => p.cellIndex) : undefined
+  }, [drawnLines])
+  // What of the drawn lines a trend plot reads: refetch when a line it uses
+  // moves or its selection changes, not on every edit of another shape.
+  const trendLineKey = useMemo(() => {
+    const pos = heatmapConfig?.plotType === 'trend' ? heatmapConfig.trend?.position : null
+    if (!pos || pos.source !== 'line') return ''
+    return pos.lines.map((entry) => {
+      const l = drawnLines.find((d) => d.name === entry.name)
+      return l ? `${l.name}:${l.closed}:${JSON.stringify(l.smoothedPoints ?? l.points)}:${l.projections.length}:${l.projections[0]?.cellIndex ?? ''}` : `${entry.name}:gone`
+    }).join('|')
+  }, [heatmapConfig, drawnLines])
   // Mask changes can overlap requests; only the latest may land.
   const requestSeq = useRef(0)
   const saveAsFigure = useCallback(async () => {
@@ -58,18 +77,21 @@ export default function HeatmapView() {
       const cfg = { ...heatmapConfig, cellIndices: cellScope.indices }
       const body = heatmapConfig.plotType === 'dotplot'
         ? dotplotFigureFromConfig(cfg, cellScope.subset, transform)
-        : heatmapFigureFromConfig(cfg, cellScope.subset, transform)
+        : heatmapConfig.plotType === 'trend'
+          ? trendFigureFromConfig(cfg, cellScope.subset, cellScope.indices, lineCells, transform)
+          : heatmapFigureFromConfig(cfg, cellScope.subset, transform)
       const rec = await createFigure(body, activeSlot)
       refreshFigures(); setActiveFigureId(rec.id); setCenterPanelView('figures')
     } catch (e) {
       setError((e as Error).message)
     }
-  }, [heatmapConfig, cellScope, displayPreferences.expressionTransform, activeSlot, refreshFigures, setActiveFigureId, setCenterPanelView])
+  }, [heatmapConfig, cellScope, lineCells, displayPreferences.expressionTransform, activeSlot, refreshFigures, setActiveFigureId, setCenterPanelView])
   const { colorByGene } = useDataActions()
 
   const [configOpen, setConfigOpen] = useState(!heatmapConfig)
   const [data, setData] = useState<HeatmapData | null>(null)
   const [dotData, setDotData] = useState<ExpressionDotplotData | null>(null)
+  const [trendData, setTrendData] = useState<TrendData | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const plotRef = useRef<HTMLDivElement>(null)
@@ -80,14 +102,14 @@ export default function HeatmapView() {
     const ro = new ResizeObserver(() => setPlotWidth(Math.max(320, el.clientWidth - 16)))
     ro.observe(el)
     return () => ro.disconnect()
-  }, [data, dotData])
+  }, [data, dotData, trendData])
 
   // Fetch when the config or the cells it draws change
   useEffect(() => {
     if (!heatmapConfig) return
     fetchPlotData(heatmapConfig, drawnCells)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [heatmapConfig, drawnCells])
+  }, [heatmapConfig, drawnCells, trendLineKey])
 
   const fetchPlotData = async (config: ReturnType<typeof normalizeHeatmapConfig>, cellIndices: number[] | null) => {
     const seq = ++requestSeq.current
@@ -95,7 +117,7 @@ export default function HeatmapView() {
       // An older request still in flight is now ignored, so its finally
       // will not clear the spinner — clear it here.
       setLoading(false)
-      setData(null); setDotData(null)
+      setData(null); setDotData(null); setTrendData(null)
       setError(config.cellIndices?.length
         ? 'The cell mask excludes every cell this plot is restricted to. Reset the mask or reconfigure.'
         : 'The cell mask has no active cells. Reset the mask.')
@@ -104,22 +126,23 @@ export default function HeatmapView() {
     setLoading(true)
     setError(null)
     try {
-      // Sync drawn lines to backend if needed for line-based ordering
-      if (config.plotType === 'heatmap' && config.lineName && drawnLines.length > 0) {
-        const linesPayload = drawnLines.map((l) => ({
-          name: l.name,
-          embeddingName: l.embeddingName,
-          points: l.points,
-          smoothedPoints: l.smoothedPoints,
-        }))
-        await fetch(appendDataset('/api/lines'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ lines: linesPayload }),
-        })
-      }
+      // The backend must hold the lines this plot reads. The whole list, as
+      // the shapes sync sends it: a partial copy (no dimX/dimY, closed or
+      // colors) replaced the stored shapes, and drew against the wrong axes.
+      const readsLines = (config.plotType === 'heatmap' && config.lineName)
+        || (config.plotType === 'trend' && config.trend?.position.source === 'line')
+      if (readsLines && drawnLines.length > 0) await syncLinesToBackend(drawnLines, activeSlot)
 
       const transform = displayPreferences.expressionTransform === 'log1p' ? 'log1p' : null
+
+      if (config.plotType === 'trend') {
+        const result = await fetchTrendData(trendRequest(config, cellIndices, lineCells, transform), activeSlot)
+        if (seq !== requestSeq.current) return
+        setData(null); setDotData(null)
+        setTrendData(result)
+        return
+      }
+
       const rows = rowsFromConfig(config)
 
       if (config.plotType === 'dotplot') {
@@ -138,7 +161,7 @@ export default function HeatmapView() {
           then_by: thenByFor(config),
         }, activeSlot)
         if (seq !== requestSeq.current) return
-        setData(null)
+        setData(null); setTrendData(null)
         setDotData(result)
         return
       }
@@ -172,12 +195,12 @@ export default function HeatmapView() {
 
       const result: HeatmapData = await response.json()
       if (seq !== requestSeq.current) return
-      setDotData(null)
+      setDotData(null); setTrendData(null)
       setData(result)
     } catch (err) {
       if (seq !== requestSeq.current) return
       setError((err as Error).message)
-      setData(null); setDotData(null)
+      setData(null); setDotData(null); setTrendData(null)
     } finally {
       if (seq === requestSeq.current) setLoading(false)
     }
@@ -202,11 +225,12 @@ export default function HeatmapView() {
   }
 
   const isDotplot = heatmapConfig.plotType === 'dotplot'
+  const isTrend = heatmapConfig.plotType === 'trend'
 
   if (loading) {
     return (
       <div style={hmStyles.centered}>
-        <div style={{ color: '#aaa', fontSize: '14px' }}>Computing {isDotplot ? 'dot plot' : 'heatmap'}...</div>
+        <div style={{ color: '#aaa', fontSize: '14px' }}>Computing {isDotplot ? 'dot plot' : isTrend ? 'trend plot' : 'heatmap'}...</div>
       </div>
     )
   }
@@ -222,7 +246,8 @@ export default function HeatmapView() {
     )
   }
 
-  const empty = isDotplot ? (!dotData || dotData.genes.length === 0) : (!data || data.matrix.length === 0)
+  const empty = isTrend ? (!trendData || trendData.series.length === 0)
+    : isDotplot ? (!dotData || dotData.genes.length === 0) : (!data || data.matrix.length === 0)
   const nHidden = isDotplot ? dotData?.n_genes_hidden : data?.n_genes_hidden
   if (empty) {
     return (
@@ -256,7 +281,12 @@ export default function HeatmapView() {
           Save as figure
         </button>
         <span style={hmStyles.info}>
-          {isDotplot && dotData ? (
+          {isTrend && trendData ? (
+            <>
+              {trendData.rows.length} {trendData.rows.length === 1 ? 'row' : 'rows'} against {trendData.x.label} · {trendData.x.points.length} points
+              {trendData.splits.length > 1 && ` · ${trendData.splits.length} splits`} ({trendData.n_cells.toLocaleString()} cells)
+            </>
+          ) : isDotplot && dotData ? (
             <>
               {dotData.genes.length} genes &times; {dotData.categories.length} groups of {(dotData.group_levels ?? [dotData.obs_column]).join(' × ')} ({dotData.n_cells.toLocaleString()} cells)
             </>
@@ -286,10 +316,14 @@ export default function HeatmapView() {
             </span>
           )}
         </span>
-        <span style={hmStyles.hint}>Click a gene {isDotplot ? 'label' : 'row'} to color scatter plot</span>
+        {!isTrend && <span style={hmStyles.hint}>Click a gene {isDotplot ? 'label' : 'row'} to color scatter plot</span>}
       </div>
 
-      {isDotplot && dotData ? (
+      {isTrend && trendData ? (
+        <div ref={plotRef} style={hmStyles.svgContainer} data-trend-view>
+          <ExpressionTrendFigure data={trendData} width={plotWidth} />
+        </div>
+      ) : isDotplot && dotData ? (
         <div ref={plotRef} style={hmStyles.svgContainer}>
           <ExpressionDotplotFigure data={dotData} params={dotplotFigureFromConfig(heatmapConfig, null).params} width={plotWidth} onGeneClick={handleGeneClick} />
         </div>

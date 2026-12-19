@@ -4,7 +4,7 @@
 
 import { markerParams, type MarkerSource, type DotplotOptions, DEFAULT_DOTPLOT_OPTIONS, restrictionWire, geneSetGroupWire } from './markerSelection'
 import { DEFAULT_GENE_SET_SCORING, scoringParams, type GeneSetScoring } from './geneSetScoring'
-import type { TrendData } from './trends'
+import { positionWire, trendOptionsOf, type TrendData, type TrendOptions } from './trends'
 
 export type FigureKind = 'enrichment_heatmap' | 'enrichment_network' | 'composition_barplot' | 'expression_heatmap' | 'cnv_plot' | 'expression_dotplot' | 'embedding_panels' | 'expression_trend'
 
@@ -206,6 +206,7 @@ export interface HeatmapConfigLike {
   markerSource?: MarkerSource | null
   dotplot?: Partial<DotplotOptions>
   plotType?: 'heatmap' | 'dotplot' | 'trend'
+  trend?: TrendOptions
   /** Heatmap only: labels of obsColumn to keep, in order; null = all. */
   groups?: string[] | null
   /** Heatmap aggregates: one column per group (see `groupColumnsFor`). */
@@ -290,6 +291,28 @@ export function heatmapFigureFromConfig(cfg: HeatmapConfigLike, cellSubset: stri
       ...scoringParams(cfg.geneSetScoring ?? DEFAULT_GENE_SET_SCORING),
       ...(src ? markerParams(src) : {}),
     } as Record<string, unknown>,
+  }
+}
+
+/** The trend plot the tab drew, as a figure: each line's cells and the mask
+ *  are frozen into the inputs (a named subset by name), so the figure keeps
+ *  drawing these cells after the selection changes. */
+export function trendFigureFromConfig(
+  cfg: HeatmapConfigLike, cellSubset: string | null, cells: number[] | null,
+  lineCells: (name: string) => number[] | undefined, transform: 'log1p' | null = null,
+) {
+  const t = trendOptionsOf(cfg)
+  if (!t) throw new Error('This configuration has no trend options')
+  return {
+    kind: 'expression_trend' as const,
+    inputs: {
+      gene_sets: (cfg.selectedGeneSets ?? []).map(geneSetGroupWire),
+      genes: t.genes,
+      position: positionWire(t.position, lineCells),
+      transform,
+      ...cellInputs(cellSubset, cells),
+    },
+    params: { ...t.params, ...scoringParams(cfg.geneSetScoring ?? DEFAULT_GENE_SET_SCORING) } as Record<string, unknown>,
   }
 }
 

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   TREND_DEFAULTS, trendRequest, trendPanels, templatePreset, templateFromLine, interpolate, templateForAxis, niceTicks, finiteRuns,
+  parseGenes, defaultTrendPosition, trendPositionProblem,
   type TrendData, type TrendOptions,
 } from './trends'
 import type { HeatmapConfig } from '../store'
@@ -210,5 +211,26 @@ describe('legend labels', () => {
       series: [s(0, 'member', 'a'), s(0, 'member', 'b'), s(0, 'score', null)],
     }))[0].lines
     expect(lone.map((l) => l.legend)).toEqual(['a', 'b', 'S (score)'])
+  })
+})
+
+describe('the settings helpers', () => {
+  it('parseGenes splits on commas, spaces and new lines, keeps the first of each name', () => {
+    expect(parseGenes(' Sox2, Pax6\nSox2  Nes,')).toEqual(['Sox2', 'Pax6', 'Nes'])
+    expect(parseGenes('')).toEqual([])
+  })
+  it('defaultTrendPosition: a drawn line first, then a numeric column, then groups, then an embedding', () => {
+    expect(defaultTrendPosition(['L1'], ['dpt'], ['stage'], ['X_umap'])).toEqual({ source: 'line', lines: [{ name: 'L1' }], measure: 'position' })
+    expect(defaultTrendPosition([], ['total_counts', 'dpt_pseudotime'], ['stage'], ['X_umap'])).toEqual({ source: 'obs', column: 'dpt_pseudotime' })
+    expect(defaultTrendPosition([], [], ['stage'], ['X_umap'])).toEqual({ source: 'groups', column: 'stage', groups: null })
+    expect(defaultTrendPosition([], [], [], ['X_umap'])).toEqual({ source: 'embedding', embedding: 'X_umap', dim: 0 })
+    expect(defaultTrendPosition([], [], [], [])).toBeNull()
+  })
+  it('trendPositionProblem names what is missing, or null when the axis can be drawn', () => {
+    expect(trendPositionProblem({ source: 'line', lines: [], measure: 'position' }, ['L1'])).toMatch(/line/)
+    expect(trendPositionProblem({ source: 'line', lines: [{ name: 'gone' }], measure: 'position' }, ['L1'])).toMatch(/gone/)
+    expect(trendPositionProblem({ source: 'line', lines: [{ name: 'L1' }], measure: 'position' }, ['L1'])).toBeNull()
+    expect(trendPositionProblem({ source: 'groups', column: 'stage', groups: [] }, [])).toMatch(/group/)
+    expect(trendPositionProblem({ source: 'obs', column: '' }, [])).toMatch(/column/)
   })
 })

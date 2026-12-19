@@ -118,7 +118,7 @@ export interface TemplateMatchResult {
 export type TrendTemplate = { x: number[]; y: number[] } | { labels: string[]; y: number[] }
 
 /** The config's trend options, defaults filled in (a config saved without them reads as defaults). */
-export function trendOptionsOf(config: HeatmapConfig): TrendOptions | null {
+export function trendOptionsOf(config: Pick<HeatmapConfig, 'trend'>): TrendOptions | null {
   const t = config.trend
   if (!t) return null
   return { ...t, genes: t.genes ?? [], params: { ...TREND_DEFAULTS, ...(t.params ?? {}) } }
@@ -321,4 +321,39 @@ export function finiteRuns(values: (number | null)[]): number[][] {
   })
   if (cur.length) runs.push(cur)
   return runs
+}
+
+/** Gene names typed into a field: commas, spaces or new lines between them. */
+export function parseGenes(text: string): string[] {
+  return [...new Set(text.split(/[\s,;]+/).map((g) => g.trim()).filter(Boolean))]
+}
+
+// A numeric column that reads as a pseudotime goes first.
+const PSEUDOTIME = /pseudotime|dpt|latent_time|velocity_pseudo|monocle|palantir/i
+
+/** Where a new trend plot starts: along a drawn line when there is one,
+ *  else a numeric column (a pseudotime first), else the groups of a label
+ *  column, else the first embedding's first dimension. */
+export function defaultTrendPosition(
+  lines: string[], numericColumns: string[], labelColumns: string[], embeddings: string[],
+): TrendPosition | null {
+  if (lines.length) return { source: 'line', lines: [{ name: lines[0] }], measure: 'position' }
+  if (numericColumns.length) return { source: 'obs', column: numericColumns.find((c) => PSEUDOTIME.test(c)) ?? numericColumns[0] }
+  if (labelColumns.length) return { source: 'groups', column: labelColumns[0], groups: null }
+  if (embeddings.length) return { source: 'embedding', embedding: embeddings[0], dim: 0 }
+  return null
+}
+
+/** Why this axis cannot be drawn yet, or null. */
+export function trendPositionProblem(position: TrendPosition | null, lineNames: string[]): string | null {
+  if (!position) return 'Draw a line, or load a dataset with a numeric or label column, to have an axis'
+  if (position.source === 'line') {
+    if (!position.lines.length) return 'Pick at least one drawn line'
+    const gone = position.lines.filter((l) => !lineNames.includes(l.name)).map((l) => l.name)
+    return gone.length ? `No drawn line named ${gone.join(', ')}` : null
+  }
+  if (position.source === 'embedding') return position.embedding ? null : 'Pick an embedding'
+  if (!position.column) return 'Pick a column'
+  if (position.source === 'groups' && position.groups && position.groups.length === 0) return 'Tick at least one group'
+  return null
 }
