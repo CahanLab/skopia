@@ -10,8 +10,8 @@ import GeneSubsetPicker, { useGeneSubset } from './GeneSubsetPicker'
 import NumberInput from './NumberInput'
 import { downloadText } from '../lib/svgExport'
 import {
-  TEMPLATE_PRESETS, shapeFromLine, templateAtPoints, templateMatchCsv, templateMatchRequest, templatePreset,
-  type TemplateMatchResult, type TemplatePresetKind, type TrendData, type TrendLine,
+  TEMPLATE_PRESETS, shapeFromLine, templateAtPoints, templateMatchCsv, templateMatchRequest, templatePreset, templateSetName,
+  type TemplateMatchResult, type TemplateOrigin, type TemplatePresetKind, type TrendData, type TrendLine,
 } from '../lib/trends'
 
 /** Control points over a continuous axis; a groups axis has one per label. */
@@ -66,6 +66,9 @@ export default function TemplateMatchPanel({ data, config, cells, lineCells, tra
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<TemplateMatchResult | null>(null)
   const [resultKey, setResultKey] = useState<string | null>(null)
+  const [resultShape, setResultShape] = useState<string | null>(null)
+  const [origin, setOrigin] = useState<TemplateOrigin>({ kind: 'preset', preset: 'peak', center: 0.5 })
+  const [resultOrigin, setResultOrigin] = useState<TemplateOrigin | null>(null)
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [savedAs, setSavedAs] = useState<string | null>(null)
 
@@ -83,12 +86,14 @@ export default function TemplateMatchPanel({ data, config, cells, lineCells, tra
     if (!seed) return
     setOpen(true)
     setShape(shapeFromLine(data, seed.line, CONTINUOUS_POINTS))
+    setOrigin({ kind: 'line', label: seed.line.label })
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seed?.nonce])
 
   const applyPreset = (kind: TemplatePresetKind, c: number) => {
     const p = templatePreset(kind, c, groups ? Math.max(2, nControl) : CONTINUOUS_POINTS)
     setShape(groups && nControl === 1 ? { x: [0], y: [p.y[0]] } : p)
+    setOrigin({ kind: 'preset', preset: kind, center: c })
   }
 
   // The overlay follows the shape while the panel is open.
@@ -117,6 +122,8 @@ export default function TemplateMatchPanel({ data, config, cells, lineCells, tra
       })
       setResult(res)
       setResultKey(axisRequestKey)
+      setResultShape(JSON.stringify(shape))
+      setResultOrigin(origin)
       setPicked(new Set(res.genes.slice(0, 10).map((g) => g.gene)))
     } catch (e) {
       const msg = (e as Error).message
@@ -143,9 +150,11 @@ export default function TemplateMatchPanel({ data, config, cells, lineCells, tra
     const y = Math.min(1, Math.max(0, 1 - (e.clientY - r.top - 8) / (EDITOR_H - 16)))
     const i = dragIndex.current
     setShape((s) => ({ x: s.x, y: s.y.map((v, k) => (k === i ? Math.round(y * 1000) / 1000 : v)) }))
+    setOrigin({ kind: 'drawn' })
   }
 
   const stale = Boolean(result && resultKey !== axisRequestKey)
+  const otherTemplate = Boolean(result && !stale && resultShape !== JSON.stringify(shape))
   const toggle = (g: string) => setPicked((p) => { const n = new Set(p); if (n.has(g)) n.delete(g); else n.add(g); return n })
 
   if (!open) {
@@ -186,7 +195,10 @@ export default function TemplateMatchPanel({ data, config, cells, lineCells, tra
         <polyline fill="none" stroke="#4ecdc4" strokeWidth={2} points={shape.x.map((x, i) => `${ex(x)},${ey(shape.y[i])}`).join(' ')} />
         {shape.x.map((x, i) => (
           <circle key={i} cx={ex(x)} cy={ey(shape.y[i])} r={6} fill="#16213e" stroke="#4ecdc4" strokeWidth={2} style={{ cursor: 'ns-resize' }}
-            onPointerDown={(e) => { dragIndex.current = i; (e.target as Element).setPointerCapture?.(e.pointerId) }}>
+            onPointerDown={(e) => {
+              dragIndex.current = i
+              try { (e.target as Element).setPointerCapture(e.pointerId) } catch { /* a synthetic pointer has no capture */ }
+            }}>
             <title>{groups ? data.x.points[i]?.label : `${Math.round(x * 100)}% along x`}</title>
           </circle>
         ))}
@@ -245,6 +257,7 @@ export default function TemplateMatchPanel({ data, config, cells, lineCells, tra
               · {result.n_skipped.toLocaleString()} not tested · {result.n_cells.toLocaleString()} cells, {result.points.length} points
             </span>
             {stale && <span style={styles.warnInline}>· the plot's axis or cells changed since this ran</span>}
+            {otherTemplate && <span style={styles.warnInline}>· the template changed since this ran</span>}
           </div>
           <div style={{ ...styles.row, marginTop: '4px' }}>
             <button type="button" style={styles.link} onClick={() => setPicked(new Set(result.genes.map((g) => g.gene)))}>all</button>
@@ -258,7 +271,8 @@ export default function TemplateMatchPanel({ data, config, cells, lineCells, tra
               onClick={() => {
                 const genes = result.genes.filter((g) => picked.has(g.gene)).map((g) => g.gene)
                 const folder = `Template: ${result.x_label}`
-                const name = `${result.direction === 'opposite' ? 'mirror' : result.direction === 'both' ? 'follow or mirror' : 'follow'} ${preset} (${genes.length})`
+                // The template as it was when the ranking ran, not as the editor shows it now.
+                const name = templateSetName(result.direction, resultOrigin ?? { kind: 'drawn' })
                 addFolderToCategory('template_match', folder, [{ name, genes }])
                 setSavedAs(`${folder} / ${name}`)
               }}>
@@ -330,5 +344,5 @@ const styles: Record<string, React.CSSProperties> = {
   table: { marginTop: '6px', maxHeight: '320px', overflowY: 'auto', border: '1px solid #0f3460', borderRadius: '4px', padding: '4px' },
   resultRow: { display: 'flex', alignItems: 'center', gap: '8px', padding: '2px 4px', fontSize: '12px', color: '#ccc' },
   gene: { width: '110px', cursor: 'pointer', color: '#ddd', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-  num: { width: '58px', fontFamily: 'monospace', fontSize: '11px', color: '#bbb' },
+  num: { width: '76px', flexShrink: 0, whiteSpace: 'nowrap', fontFamily: 'monospace', fontSize: '11px', color: '#bbb' },
 }

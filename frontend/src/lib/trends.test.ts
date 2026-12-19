@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   TREND_DEFAULTS, trendRequest, trendPanels, templatePreset, templateFromLine, interpolate, templateForAxis, niceTicks, finiteRuns,
   parseGenes, defaultTrendPosition, trendPositionProblem,
-  templateMatchRequest, templateAtPoints, shapeFromLine, templateMatchCsv, trendConfigForLine,
+  templateMatchRequest, templateAtPoints, shapeFromLine, templateMatchCsv, templateSetName, trendConfigForLine,
   type TrendData, type TrendOptions,
 } from './trends'
 import type { HeatmapConfig } from '../store'
@@ -265,6 +265,21 @@ describe('template matching helpers', () => {
     const groups = base({ x: { kind: 'groups', label: 'stage', points: ['a', 'b', 'c'].map((label) => ({ x: null, lo: null, hi: null, label, n_cells: 20 })) } })
     expect(shapeFromLine(groups, { values: [4, null, 2] }, 7)).toEqual({ x: [0, 0.5, 1], y: [1, 0.5, 0] })
   })
+  it('templateMatchCsv names the peak column by the axis kind, not by its label', () => {
+    const csv = templateMatchCsv({
+      x_label: 'position along L1, L2', x_kind: 'groups', method: 'pearson', direction: 'similar',
+      genes: [{ gene: 'T', r: 0.9, z: 4, p: 1e-5, q: 1e-4, mean: 1, pct: 0.5, peak_x: null, peak_label: 'WT_75', profile: [] }],
+    })
+    expect(csv.split('\n')[0]).toBe('gene,r,z,p,q,mean,pct_expressing,peak_group')
+    expect(csv.split('\n')[1].endsWith(',WT_75')).toBe(true)
+  })
+  it('templateSetName says where the template came from and which way genes matched', () => {
+    expect(templateSetName('similar', { kind: 'preset', preset: 'peak', center: 0.2 })).toBe('follow peak at 20%')
+    expect(templateSetName('opposite', { kind: 'preset', preset: 'rising', center: 0.5 })).toBe('mirror rising at 50%')
+    expect(templateSetName('both', { kind: 'line', label: 'Cardiac (score)' })).toBe('follow or mirror Cardiac (score)')
+    expect(templateSetName('similar', { kind: 'drawn' })).toBe('follow drawn template')
+    expect(templateSetName('similar', { kind: 'preset', preset: 'late', center: 0.7 })).toBe('follow switches on at 70%')
+  })
   it('templateMatchCsv writes one row per gene, a blank for what was not computed', () => {
     const csv = templateMatchCsv({
       x_label: 'dpt', x_kind: 'continuous', method: 'pearson', direction: 'similar',
@@ -272,7 +287,7 @@ describe('template matching helpers', () => {
         { gene: 'Pax6', r: 0.8, z: null, p: null, q: null, mean: 0.2, pct: 0.1, peak_x: null, peak_label: null, profile: [] }],
     })
     const lines = csv.trim().split('\n')
-    expect(lines[0]).toBe('gene,r,z,p,q,mean,pct_expressing,peak_dpt')
+    expect(lines[0]).toBe('gene,r,z,p,q,mean,pct_expressing,peak_x')
     expect(lines[1]).toBe('Sox2,0.91,5.2,1e-7,0.000002,1.5,0.4,3.5')
     expect(lines[2]).toBe('Pax6,0.8,,,,0.2,0.1,')
   })

@@ -153,10 +153,13 @@ export function trendRequest(
   }
 }
 
-/** Same as the CNV plot's: tab10. */
+/** tab10, then ten more that stay apart from it on a dark or a light
+ *  background; past 20 lines colors repeat and the legend says which is which. */
 export const TREND_PALETTE = [
   '#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd',
-  '#8c564b', '#e377c2', '#bcbd22', '#17becf', '#aec7e8',
+  '#8c564b', '#e377c2', '#bcbd22', '#17becf', '#637939',
+  '#aec7e8', '#ffbb78', '#98df8a', '#ff9896', '#c5b0d5',
+  '#c49c94', '#f7b6d2', '#dbdb8d', '#9edae5', '#e7cb94',
 ]
 
 export interface TrendLine {
@@ -429,9 +432,28 @@ const csvCell = (v: unknown) => {
 
 /** The ranking as CSV: one row per gene listed. */
 export function templateMatchCsv(result: Pick<TemplateMatchResult, 'genes' | 'x_label' | 'x_kind' | 'method' | 'direction'>): string {
-  const head = ['gene', 'r', 'z', 'p', 'q', 'mean', 'pct_expressing', `peak_${result.x_label}`]
+  // The axis label is in the file name; a header named after it would carry
+  // spaces and commas (`position along L1, L2`) into every reader's code.
+  const head = ['gene', 'r', 'z', 'p', 'q', 'mean', 'pct_expressing', result.x_kind === 'groups' ? 'peak_group' : 'peak_x']
   const rows = result.genes.map((g) => [g.gene, g.r, g.z, g.p, g.q, g.mean, g.pct, result.x_kind === 'groups' ? g.peak_label : g.peak_x])
   return [head, ...rows].map((r) => r.map(csvCell).join(',')).join('\n') + '\n'
+}
+
+/** Where a template came from: a preset at a center, a plotted line it was
+ *  seeded from, or points dragged by hand after either. */
+export type TemplateOrigin =
+  | { kind: 'preset'; preset: TemplatePresetKind; center: number }
+  | { kind: 'line'; label: string }
+  | { kind: 'drawn' }
+
+/** The name a saved gene set gets: the match direction and the template's
+ *  origin. No gene count: every set list shows one beside the name. */
+export function templateSetName(direction: TemplateMatchResult['direction'], origin: TemplateOrigin): string {
+  const verb = direction === 'opposite' ? 'mirror' : direction === 'both' ? 'follow or mirror' : 'follow'
+  const presetLabel = (k: TemplatePresetKind) => TEMPLATE_PRESETS.find((p) => p.value === k)?.label ?? k
+  const what = origin.kind === 'preset' ? `${presetLabel(origin.preset)} at ${Math.round(origin.center * 100)}%`
+    : origin.kind === 'line' ? origin.label : 'drawn template'
+  return `${verb} ${what}`
 }
 
 /** The Expression tab's config for *Plot expression along this line*: this

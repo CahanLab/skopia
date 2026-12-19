@@ -78,7 +78,6 @@ export const ExpressionTrendFigure = forwardRef<SVGSVGElement, Props>(function E
   const panelH = PANEL_TITLE_H + PLOT_H + xAxisH
   const nRows = Math.ceil(panels.length / cols)
   const titleH = title ? 26 : 4
-  const gridTop = titleH + 6
   const gridH = nRows * panelH + (nRows - 1) * GAP
 
   // Template overlay: the template's own range onto the panel's y range.
@@ -98,14 +97,19 @@ export const ExpressionTrendFigure = forwardRef<SVGSVGElement, Props>(function E
   }
   const shown = legend.slice(0, 60)
   const perRow = Math.max(1, Math.floor((width - 32) / LEGEND_ITEM_W))
-  const legendTop = gridTop + gridH + 24
-  const legendH = 14 + Math.ceil((shown.length + (legend.length > shown.length ? 1 : 0)) / perRow) * 16
+  const legendItemsH = Math.ceil((shown.length + (legend.length > shown.length ? 1 : 0)) / perRow) * 16
+  // Panels in more than one row put the legend on top: below them, the
+  // colors would be explained only after scrolling past every panel.
+  const legendAbove = nRows > 1
+  const gridTop = legendAbove ? titleH + 6 + legendItemsH + 10 : titleH + 6
+  const legendTop = legendAbove ? titleH + 6 : gridTop + gridH + 24
+  const notesTop = legendAbove ? gridTop + gridH + 30 : legendTop + legendItemsH + 22
   const dropped = data.dropped_splits.length
     ? `Left out, too few cells at every point: ${data.dropped_splits.map((d) => `${d.label ?? 'all cells'} (${d.n_cells} cells)`).join(', ')}`
     : null
   const notes = [...data.notes, ...(dropped ? [dropped] : [])]
   const noteChars = Math.max(40, Math.floor((width - 32) / 5.6))
-  const height = legendTop + legendH + notes.length * 15 + 10
+  const height = notesTop + notes.length * 15 + 2
 
   return (
     <svg ref={ref} width={width} height={height} xmlns="http://www.w3.org/2000/svg" style={{ display: 'block' }} data-trend-figure>
@@ -202,7 +206,7 @@ export const ExpressionTrendFigure = forwardRef<SVGSVGElement, Props>(function E
         )}
       </g>
       {notes.map((n, i) => (
-        <text key={i} x={16} y={legendTop + legendH + 8 + i * 15} fill={ink.muted} fontSize={10} fontFamily={FONT} data-trend-note>
+        <text key={i} x={16} y={notesTop + i * 15} fill={ink.muted} fontSize={10} fontFamily={FONT} data-trend-note>
           {truncate(n, noteChars)}<title>{n}</title>
         </text>
       ))}

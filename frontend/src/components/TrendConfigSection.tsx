@@ -75,14 +75,16 @@ export default function TrendConfigSection({ value, onChange, lineNames, labelCo
                           ...position,
                           lines: e.target.checked ? [...position.lines, { name }] : position.lines.filter((l) => l.name !== name),
                         })}
-                      /> {name}
+                        style={{ marginRight: '5px' }}
+                      />{name}
                     </label>
                     {entry && position.measure !== 'distance' && (
                       <label style={{ cursor: 'pointer', color: '#888', fontSize: '11px' }} title="Read the line from its end to its start">
                         <input
                           type="checkbox" checked={Boolean(entry.reversed)}
                           onChange={(e) => setPosition({ ...position, lines: position.lines.map((l) => (l.name === name ? { ...l, reversed: e.target.checked } : l)) })}
-                        /> reversed
+                          style={{ marginRight: '4px' }}
+                        />reversed
                       </label>
                     )}
                   </div>
@@ -259,7 +261,7 @@ const styles: Record<string, React.CSSProperties> = {
   radioGroup: { display: 'flex', flexDirection: 'column', gap: '6px' },
   radioRow: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', color: '#ccc', cursor: 'pointer' },
   indent: { marginLeft: '24px', display: 'flex', flexDirection: 'column', gap: '4px' },
-  inline: { display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#ccc' },
+  inline: { display: 'flex', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#ccc' },
   grid: { display: 'grid', gridTemplateColumns: 'auto 1fr', alignItems: 'center', gap: '6px 10px', fontSize: '12px', color: '#ccc' },
   select: { padding: '4px 8px', fontSize: '12px', backgroundColor: '#0f3460', color: '#eee', border: '1px solid #1a1a2e', borderRadius: '4px', cursor: 'pointer' },
   number: { width: '64px', padding: '4px 6px', fontSize: '12px', backgroundColor: '#0f3460', color: '#eee', border: '1px solid #1a1a2e', borderRadius: '4px' },
