@@ -1397,6 +1397,9 @@ class DataAdaptor:
             "embedding_dims": embedding_dims,
             "obs_columns": obs_columns,
             "obs_dtypes": obs_dtypes,
+            # Booleans are "numeric" above (pandas counts them so); a reader
+            # that needs a real number, such as a trend plot's x, leaves these out.
+            "obs_boolean_columns": [c for c in obs_columns if pd.api.types.is_bool_dtype(self.adata.obs[c].dtype)],
             "score_matrices": score_matrices,
             # Integrated embeddings, for the Neighbors picker: an .obsm key
             # alone does not say it is a set of corrected PCs.

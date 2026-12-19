@@ -3,6 +3,7 @@ import {
   TREND_DEFAULTS, trendRequest, trendPanels, templatePreset, templateFromLine, interpolate, templateForAxis, niceTicks, finiteRuns,
   parseGenes, defaultTrendPosition, trendPositionProblem,
   templateMatchRequest, templateAtPoints, shapeFromLine, templateMatchCsv, templateSetName, trendConfigForLine,
+  trendNumericColumns, trendLinesKey, geneSetScoringFor, templateRunProblem,
   type TrendData, type TrendOptions,
 } from './trends'
 import type { HeatmapConfig } from '../store'
@@ -316,5 +317,51 @@ describe('trendConfigForLine (Shapes → Plot expression along this line)', () =
     expect(fromModules.trend!.params.set_values).toBe('score')
     const otherLine = trendConfigForLine(null, 'L1', 'position', assoc('L2'))
     expect(otherLine.selectedGeneSets).toEqual([])
+  })
+})
+
+describe('trendNumericColumns', () => {
+  it('leaves boolean columns off numeric x: the schema calls them numeric and the backend refuses them', () => {
+    const schema = {
+      obs_columns: ['subset_a', 'total_counts', 'leiden', 'dpt_pseudotime'],
+      obs_dtypes: { subset_a: 'numeric', total_counts: 'numeric', leiden: 'category', dpt_pseudotime: 'numeric' },
+      obs_boolean_columns: ['subset_a'],
+    }
+    expect(trendNumericColumns(schema)).toEqual(['total_counts', 'dpt_pseudotime'])
+    expect(trendNumericColumns({ ...schema, obs_boolean_columns: undefined })).toEqual(['subset_a', 'total_counts', 'dpt_pseudotime'])
+    expect(trendNumericColumns(null)).toEqual([])
+  })
+})
+
+describe('trendLinesKey', () => {
+  const line = (cells: number[]) => ({ name: 'L1', closed: false, points: [[0, 0], [1, 1]] as [number, number][],
+    smoothedPoints: null, projections: cells.map((cellIndex) => ({ cellIndex, positionOnLine: 0, distanceToLine: 0 })) })
+  const pos = { source: 'line' as const, lines: [{ name: 'L1' }], measure: 'position' as const }
+  it('changes when a selection of the same size and first cell changes (review finding 10)', () => {
+    expect(trendLinesKey(pos, [line([3, 5, 9])])).not.toBe(trendLinesKey(pos, [line([3, 6, 9])]))
+    expect(trendLinesKey(pos, [line([3, 5, 9])])).toBe(trendLinesKey(pos, [line([3, 5, 9])]))
+  })
+  it('is empty off a line axis and names a line that is gone', () => {
+    expect(trendLinesKey({ source: 'obs', column: 'dpt' }, [line([1])])).toBe('')
+    expect(trendLinesKey(null, [line([1])])).toBe('')
+    expect(trendLinesKey(pos, [])).toBe('L1:gone')
+  })
+})
+
+describe('geneSetScoringFor', () => {
+  const display = { geneSetScoringMethod: 'mean', geneSetPerGeneNorm: 'zscore_mad', geneSetPerGeneClip: 1, geneSetAggregation: 'mean' } as const
+  const ucell = { scoringMethod: 'ucell', perGeneNorm: 'none', perGeneClip: 0, aggregation: 'mean' } as const
+  it("a trend plot scores sets as Display does, whatever the heatmap's aggregates were set to (review finding 11)", () => {
+    expect(geneSetScoringFor('trend', ucell, display)).toEqual({ scoringMethod: 'mean', perGeneNorm: 'zscore_mad', perGeneClip: 1, aggregation: 'mean' })
+    expect(geneSetScoringFor('heatmap', ucell, display)).toEqual(ucell)
+    expect(geneSetScoringFor('dotplot', ucell, display)).toEqual(ucell)
+  })
+})
+
+describe('templateRunProblem', () => {
+  it('blocks a run while the plot reloads: the template would be stretched over the old axis (review finding 13)', () => {
+    expect(templateRunProblem({ flat: false, updating: true })).toMatch(/updating/)
+    expect(templateRunProblem({ flat: true, updating: false })).toMatch(/flat/)
+    expect(templateRunProblem({ flat: false, updating: false })).toBeNull()
   })
 })

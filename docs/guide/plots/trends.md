@@ -7,7 +7,7 @@ A **trend plot** draws expression on y against a cell position on x: position al
 
 ## How it works
 
-Every plotted cell gets one x value. For a line, a cell's x is its nearest point on the line, by arc length from 0 at the first point to 1 at the last ([Lines and trajectories](../analyze/trajectories.md) uses the same projection); **distance from it** and **signed distance** (left of the direction of drawing, or outside a closed shape, is positive) are the other measures. A line uses the cells projected onto it (Shapes → select cells, then **+** on the line) when it has any, and every plotted cell otherwise. Several lines can be pooled; a cell projected onto two of them counts once for each.
+Every plotted cell gets one x value. For a line, a cell's x is its nearest point on the line, by arc length from 0 at the first point to 1 at the last ([Lines and trajectories](../analyze/trajectories.md) uses the same projection); **distance from it** and **signed distance** (left of the direction of drawing, or outside a closed shape, is positive) are the other measures. A line uses the cells projected onto it (Shapes → select cells, then **+** on the line) when it has any, and every plotted cell otherwise. Several lines can be pooled; a cell projected onto two of them counts once for each in the plot's means, and once in the matching test below. A cell with no coordinates in the line's embedding (a subset's own embedding, outside the subset) is left out, and the plot says how many.
 
 Cells are then gathered into **points along x**:
 
@@ -19,7 +19,7 @@ Each point's value is the mean of its cells. **Split cells by** one or more labe
 
 The **y** scale is per line: **each line scaled 0..1** (default, for comparing shapes), **each line as a z-score**, or **expression values**. With splits, panels come one per set or gene with the splits colored; without, one panel holds every line.
 
-**Template matching** compares each gene's profile over the points with your template. The score is Pearson's r (or Spearman's) between the two. Whether a match is beyond chance is a permutation test over cells: positions are shuffled among the plotted cells, and the mean and variance of the statistic under that shuffle are computed exactly, so no shuffling loop runs. The z score gives a normal p (one-sided for *follow* or *mirror*, two-sided for *both*), and q is the Benjamini-Hochberg adjustment over the genes tested ([Benjamini and Hochberg 1995](../../references.md#benjamini1995)). Genes seen in fewer than 10 cells and genes with no variation over the points are not tested.
+**Template matching** compares each gene's profile over the points with your template. The score is Pearson's r (or Spearman's) between the two. Whether a match is beyond chance is a permutation test over cells: positions are shuffled among the plotted cells, and the mean and variance of the statistic under that shuffle are computed exactly, so no shuffling loop runs. The z score gives a normal p (one-sided for *follow* or *mirror*, two-sided for *both*), and q is the Benjamini-Hochberg adjustment over the genes tested ([Benjamini and Hochberg 1995](../../references.md#benjamini1995)). Genes seen in fewer than 10 cells and genes with no variation over the points are not tested. The test is on the template-weighted sum of the gene's point means, so it is the same for both scores: Spearman changes r and the order of the list, not z, p or q.
 
 <!-- screenshot: Expression tab with a trend plot along L1, the template editor open below it and the dashed template drawn over the plot -->
 
@@ -73,6 +73,9 @@ The trend plot writes nothing to the AnnData. **Save as figure** adds an `expres
 
 !!! warning "q treats cells as independent"
     The permutation shuffles positions among cells. Cells from one embryo or sample are more alike than cells from different ones, so q is far smaller than a test across samples would give. On the bundled Grosswendt demo (700 cells; x the five stages in order, WT_65 to WT_85; a peak template at WT_75, Pearson), Phlda2 matched at r 0.98 with q = 1.5e-8, although its r rests on five points. Use r and q to rank genes, and check a gene you care about across samples before calling it stage-dependent. The SEM band has the same limitation.
+
+!!! warning "A narrow template overstates rare genes"
+    The normal tail is too small for genes seen in few cells when the template is narrow. On simulated null genes (no pattern; 2,000 cells; 50 windows of 10%; a peak over the first 30% of x), 2.7% of genes seen in 10 cells had p < 0.01 and 0.47% had p < 0.001, and 2 of 3,000 passed q ≤ 0.05; genes seen in 30 cells gave 1.9% and 0.17%, and none passed. A rising template was close to nominal. Raise **expressed in ≥** when a narrow template ranks genes that only a few cells express.
 
 !!! tip "Compare levels with expression values"
     Scaled 0..1 per line, a barely expressed gene fills the y range as fully as a strong one, and a series with two points always runs from 0 to 1. With **Split cells by**, switch **y** to **expression values** to compare how much each group expresses.

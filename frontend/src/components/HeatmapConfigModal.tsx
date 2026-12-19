@@ -32,7 +32,7 @@ import { type MarkerRestriction } from '../lib/markerSelection'
 import { fetchMarkerRuns, appendDataset, useObsSummaries, type MarkerRunSummary } from '../hooks/useData'
 import NumberInput from './NumberInput'
 import TrendConfigSection from './TrendConfigSection'
-import { TREND_DEFAULTS, defaultTrendPosition, trendOptionsOf, trendPositionProblem, type TrendOptions } from '../lib/trends'
+import { TREND_DEFAULTS, defaultTrendPosition, geneSetScoringFor, trendNumericColumns, trendOptionsOf, trendPositionProblem, type TrendOptions } from '../lib/trends'
 
 const CATEGORY_NAMES: Record<GeneSetCategoryType, string> = {
   manual: 'Manual',
@@ -133,7 +133,7 @@ export default function HeatmapConfigModal({ config, onApply, onCancel }: Props)
   const [trend, setTrend] = useState<TrendOptions>(() => trendOptionsOf(config ?? {}) ?? {
     position: defaultTrendPosition(
       drawnLines.map((l) => l.name),
-      schema ? schema.obs_columns.filter((c) => schema.obs_dtypes[c] === 'numeric') : [],
+      trendNumericColumns(schema),
       schema ? schema.obs_columns.filter((c) => schema.obs_dtypes[c] === 'category') : [],
       schema?.embeddings ?? [],
     ) ?? { source: 'obs', column: '' },
@@ -365,7 +365,7 @@ export default function HeatmapConfigModal({ config, onApply, onCancel }: Props)
         id: gs.id, name: groupLabel(gs, selected), genes: gs.genes,
         ...(gs.genesDown && gs.genesDown.length ? { genesDown: gs.genesDown } : {}),
       })),
-      geneSetScoring: scoring,
+      geneSetScoring: geneSetScoringFor(plotType, scoring, displayPreferences),
       plotType,
       markerSource: plotType === 'trend' ? null : markerSource,
       trend,
@@ -590,7 +590,7 @@ export default function HeatmapConfigModal({ config, onApply, onCancel }: Props)
               value={trend} onChange={setTrend}
               lineNames={drawnLines.map((l) => l.name)}
               labelColumns={categoricalColumns}
-              numericColumns={schema ? schema.obs_columns.filter((c) => schema.obs_dtypes[c] === 'numeric') : []}
+              numericColumns={trendNumericColumns(schema)}
               embeddings={schema?.embeddings ?? []}
               embeddingDims={schema?.embedding_dims ?? {}}
             />

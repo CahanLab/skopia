@@ -24,6 +24,8 @@ export interface Schema {
   embeddings: string[]
   obs_columns: string[]
   obs_dtypes: Record<string, string>
+  /** Boolean columns, which obs_dtypes calls numeric. */
+  obs_boolean_columns?: string[]
   score_matrices?: Record<string, string[]>  // gene-set score matrices in .obsm → their column (set) names
   embedding_dims?: Record<string, number>  // embedding name → number of .obsm columns (for the column picker)
   integrations?: IntegrationSummary[]  // integrated embeddings (fastMNN), offered as a Neighbors PC source

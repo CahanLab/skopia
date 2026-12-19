@@ -23,7 +23,7 @@ import ExpressionDotplotFigure from './figures/ExpressionDotplotFigure'
 import { ExpressionTrendFigure } from './figures/ExpressionTrendFigure'
 import TemplateMatchPanel from './TemplateMatchPanel'
 import type { ExpressionHeatmapData as HeatmapData, ExpressionDotplotData } from '../lib/figures'
-import { trendOptionsOf, trendRequest, type TrendData, type TrendLine } from '../lib/trends'
+import { trendLinesKey, trendOptionsOf, trendRequest, type TrendData, type TrendLine } from '../lib/trends'
 
 // ---------------------------------------------------------------------------
 // HeatmapView (main component)
@@ -60,14 +60,9 @@ export default function HeatmapView() {
   }, [drawnLines])
   // What of the drawn lines a trend plot reads: refetch when a line it uses
   // moves or its selection changes, not on every edit of another shape.
-  const trendLineKey = useMemo(() => {
-    const pos = heatmapConfig?.plotType === 'trend' ? heatmapConfig.trend?.position : null
-    if (!pos || pos.source !== 'line') return ''
-    return pos.lines.map((entry) => {
-      const l = drawnLines.find((d) => d.name === entry.name)
-      return l ? `${l.name}:${l.closed}:${JSON.stringify(l.smoothedPoints ?? l.points)}:${l.projections.length}:${l.projections[0]?.cellIndex ?? ''}` : `${entry.name}:gone`
-    }).join('|')
-  }, [heatmapConfig, drawnLines])
+  const trendLineKey = useMemo(
+    () => trendLinesKey(heatmapConfig?.plotType === 'trend' ? heatmapConfig.trend?.position : null, drawnLines),
+    [heatmapConfig, drawnLines])
   // Mask changes can overlap requests; only the latest may land.
   const requestSeq = useRef(0)
   const saveAsFigure = useCallback(async () => {
@@ -339,7 +334,7 @@ export default function HeatmapView() {
           <TemplateMatchPanel
             data={trendData} config={heatmapConfig} cells={drawnCells} lineCells={lineCells}
             transform={displayPreferences.expressionTransform === 'log1p' ? 'log1p' : null}
-            width={plotWidth} seed={templateSeed} onTemplate={setTemplateOverlay} onGeneClick={handleGeneClick}
+            width={plotWidth} seed={templateSeed} onTemplate={setTemplateOverlay} onGeneClick={handleGeneClick} updating={loading}
             onPlotGenes={(genes) => {
               const t = trendOptionsOf(heatmapConfig)
               if (t) setHeatmapConfig({ ...heatmapConfig, trend: { ...t, genes } })

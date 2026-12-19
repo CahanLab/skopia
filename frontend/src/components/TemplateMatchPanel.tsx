@@ -10,7 +10,7 @@ import GeneSubsetPicker, { useGeneSubset } from './GeneSubsetPicker'
 import NumberInput from './NumberInput'
 import { downloadText } from '../lib/svgExport'
 import {
-  TEMPLATE_PRESETS, shapeFromLine, templateAtPoints, templateMatchCsv, templateMatchRequest, templatePreset, templateSetName,
+  TEMPLATE_PRESETS, shapeFromLine, templateAtPoints, templateMatchCsv, templateMatchRequest, templatePreset, templateRunProblem, templateSetName,
   type TemplateMatchResult, type TemplateOrigin, type TemplatePresetKind, type TrendData, type TrendLine,
 } from '../lib/trends'
 
@@ -31,6 +31,8 @@ interface Props {
   onTemplate: (values: number[] | null) => void
   onPlotGenes: (genes: string[]) => void
   onGeneClick: (gene: string) => void
+  /** The plot is reloading: its data is the previous request's. */
+  updating: boolean
 }
 
 type Shape = { x: number[]; y: number[] }
@@ -40,7 +42,7 @@ const evenShape = (n: number, f: (x: number) => number): Shape => {
   return { x, y: x.map(f) }
 }
 
-export default function TemplateMatchPanel({ data, config, cells, lineCells, transform, width, seed, onTemplate, onPlotGenes, onGeneClick }: Props) {
+export default function TemplateMatchPanel({ data, config, cells, lineCells, transform, width, seed, onTemplate, onPlotGenes, onGeneClick, updating }: Props) {
   const activeSlot = useStore((s) => s.activeSlot)
   const addFolderToCategory = useStore((s) => s.addFolderToCategory)
   const groups = data.x.kind === 'groups'
@@ -103,6 +105,7 @@ export default function TemplateMatchPanel({ data, config, cells, lineCells, tra
   let lo = Infinity, hi = -Infinity
   for (const v of shape.y) { if (v < lo) lo = v; if (v > hi) hi = v }
   const flat = !(hi - lo > 1e-6)
+  const runProblem = templateRunProblem({ flat, updating })
   const opts = { geneSubset: geneSubset.spec, method, direction, maxQ, topN, minCellsExpressing: minExpr }
   // What the ranking depends on besides the template: results from another axis or cells are marked stale.
   const axisRequestKey = useMemo(() => {
@@ -238,11 +241,12 @@ export default function TemplateMatchPanel({ data, config, cells, lineCells, tra
             <span style={styles.hint}>{progress?.message || 'Starting…'}</span>
           </>
         ) : (
-          <button type="button" style={{ ...styles.primary, opacity: flat ? 0.4 : 1 }} disabled={flat} onClick={run} data-template-run>
+          <button type="button" style={{ ...styles.primary, opacity: runProblem ? 0.4 : 1 }} disabled={Boolean(runProblem)}
+            title={runProblem ?? undefined} onClick={run} data-template-run>
             Find matching genes
           </button>
         )}
-        <span style={styles.hint}>Uses the plot's x axis, points and cells; its split is pooled.</span>
+        <span style={styles.hint}>{updating ? runProblem : "Uses the plot's x axis, points and cells; its split is pooled."}</span>
       </div>
       {error && <div style={styles.error}>{error}</div>}
 

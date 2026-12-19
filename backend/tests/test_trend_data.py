@@ -310,3 +310,26 @@ def test_a_line_whose_cells_all_lack_coordinates_counts_as_empty():
     pos = {'source': 'line', 'measure': 'position', 'lines': [{'name': 'S', 'cell_indices': list(range(50))}]}
     with pytest.raises(ValueError, match='No cells to plot on S'):
         a.trend_data([], ['up'], pos)
+
+
+def test_schema_lists_boolean_columns_so_the_dialog_can_leave_them_off_numeric_x():
+    # The schema calls a boolean column numeric, and a trend axis refuses it
+    # (review finding 9).
+    ad = _adata()
+    ad.obs['subset_a'] = np.arange(N) < 100
+    a = DataAdaptor('x.h5ad', adata=ad)
+    schema = a.get_schema()
+    assert schema['obs_boolean_columns'] == ['subset_a']
+    assert schema['obs_dtypes']['subset_a'] == 'numeric'
+    with pytest.raises(ValueError, match='not a numeric column'):
+        a.trend_data([], ['up'], {'source': 'obs', 'column': 'subset_a'})
+
+
+def test_trend_scoring_defaults_equal_display_in_module_route_and_figure_config():
+    # A set's score is Display's (the spec); pinned like the heatmap's
+    # (test_heatmap_gene_set_scoring), review finding 11.
+    shipped = user_config._parse(user_config._repo_default_path())
+    req = routes.TrendDataRequest.model_fields
+    for key in ('gene_set_scoring_method', 'gene_set_per_gene_norm', 'gene_set_per_gene_clip', 'gene_set_aggregation'):
+        assert trends.DEFAULTS[key] == req[key].default == shipped['figures']['expression_trend'][key] \
+            == shipped['display'][key], key

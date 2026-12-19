@@ -5,7 +5,7 @@
 
 import type { HeatmapConfig } from '../store'
 import { geneSetGroupWire } from './markerSelection'
-import { DEFAULT_GENE_SET_SCORING, scoringParams } from './geneSetScoring'
+import { DEFAULT_GENE_SET_SCORING, scoringFromDisplay, scoringParams, type GeneSetScoring } from './geneSetScoring'
 
 /** The x axis. Line cells are not stored: they are each line's selection,
  *  read when the request is made (`trendRequest`). */
@@ -337,6 +337,51 @@ const PSEUDOTIME = /pseudotime|dpt|latent_time|velocity_pseudo|monocle|palantir/
 /** Where a new trend plot starts: along a drawn line when there is one,
  *  else a numeric column (a pseudotime first), else the groups of a label
  *  column, else the first embedding's first dimension. */
+/** The `.obs` columns a trend plot can put on a continuous x: numeric, not
+ *  boolean (the schema calls booleans numeric; the backend refuses them). */
+export function trendNumericColumns(
+  schema: { obs_columns: string[]; obs_dtypes: Record<string, string>; obs_boolean_columns?: string[] } | null,
+): string[] {
+  if (!schema) return []
+  const bools = new Set(schema.obs_boolean_columns ?? [])
+  return schema.obs_columns.filter((c) => schema.obs_dtypes[c] === 'numeric' && !bools.has(c))
+}
+
+/** What of the drawn lines a trend plot reads, as a string that changes
+ *  when a line it uses moves or its cells change: every projected cell is
+ *  hashed, since a new selection can keep the size and the first cell. */
+export function trendLinesKey(
+  position: TrendPosition | null | undefined,
+  lines: { name: string; closed?: boolean; points: unknown; smoothedPoints?: unknown; projections: { cellIndex: number }[] }[],
+): string {
+  if (!position || position.source !== 'line') return ''
+  return position.lines.map((entry) => {
+    const l = lines.find((d) => d.name === entry.name)
+    if (!l) return `${entry.name}:gone`
+    let h = 2166136261
+    for (const p of l.projections) { h ^= p.cellIndex; h = Math.imul(h, 16777619) }
+    return `${l.name}:${l.closed}:${JSON.stringify(l.smoothedPoints ?? l.points)}:${l.projections.length}:${h >>> 0}`
+  }).join('|')
+}
+
+/** The set scoring a plot is applied with: a trend plot's set scores are
+ *  the Embedding's (Display's options); a heatmap's aggregate rows and a dot
+ *  plot keep the dialog's own. */
+export function geneSetScoringFor(
+  plotType: 'heatmap' | 'dotplot' | 'trend', dialog: GeneSetScoring, display: Parameters<typeof scoringFromDisplay>[0],
+): GeneSetScoring {
+  return plotType === 'trend' ? scoringFromDisplay(display) : dialog
+}
+
+/** Why "Find matching genes" cannot run now, or null. While the plot
+ *  reloads, its points are the old axis's and the config is the new one's,
+ *  so the template would be read in the wrong units or labels. */
+export function templateRunProblem(state: { flat: boolean; updating: boolean }): string | null {
+  if (state.updating) return 'The plot is updating; the match runs on its points once it has drawn'
+  if (state.flat) return 'A flat template matches nothing: give it a rise, a fall or a peak.'
+  return null
+}
+
 export function defaultTrendPosition(
   lines: string[], numericColumns: string[], labelColumns: string[], embeddings: string[],
 ): TrendPosition | null {
