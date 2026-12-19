@@ -236,3 +236,34 @@ Open items, none blocking:
 - **The marker counts are not touched.** cryten also keeps the flagged genes
   out of its marker counts; Skopia's marker genes and differential
   expression still report them.
+
+## Found while building expression trends and template matching (2026-12-19)
+
+- **The test treats cells as independent.** q over cells is not a test
+  across samples: on the Grosswendt demo, stages as the x axis (WT_65 to
+  WT_85, five points), a peak at WT_75 and Pearson gave Phlda2 r 0.98,
+  q = 1.5e-8. A sample-bootstrap band or a test over samples, which the
+  tf-dynamics project used for the same reason, would answer that.
+- **The normal tail is too small for sparse genes under a narrow
+  template.** Null genes, 2,000 cells, 50 windows of 10%, a peak over the
+  first 30% of x: genes in 10 cells had p < 0.01 at 2.7% and p < 0.001 at
+  0.47%, and 2 of 3,000 passed q ≤ 0.05; genes in 30 cells were near
+  nominal. The default floor stays 10 cells and the guide says to raise it.
+  A floor that grows as the template narrows, or an exact tail, would fix it.
+- **Spearman shares Pearson's test.** z, p and q are the linear contrast's
+  for both; Spearman changes r and the order only. A ranked template in the
+  contrast would give Spearman its own test.
+- **Closed shapes are projected two ways.** The trend plot closes the ring;
+  line association and the heatmap's line ordering do not, so positions
+  near the closing edge differ between *Plot expression along this line*
+  and the association beside it. Aligning them changes existing results.
+- **A missing line embedding or deleted group labels make a trend figure a
+  400**, not the 409 missing-input other figures give.
+- **A trend figure draws other cells after cells are deleted.** Its per-line
+  cell lists are indices; recording `n_cells` as `embedding_panels` does
+  would catch it.
+- **String label columns** are offered as groups and split in the Figures
+  form but not in the Expression tab.
+- **Speed.** Dragging a template point re-renders up to 20,000 cell dots;
+  projecting 200,000 cells onto a 299-segment line takes 2.1 s and runs on
+  every refetch.
