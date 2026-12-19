@@ -4,8 +4,9 @@
 
 import { markerParams, type MarkerSource, type DotplotOptions, DEFAULT_DOTPLOT_OPTIONS, restrictionWire, geneSetGroupWire } from './markerSelection'
 import { DEFAULT_GENE_SET_SCORING, scoringParams, type GeneSetScoring } from './geneSetScoring'
+import { positionWire, trendOptionsOf, type TrendData, type TrendOptions } from './trends'
 
-export type FigureKind = 'enrichment_heatmap' | 'enrichment_network' | 'composition_barplot' | 'expression_heatmap' | 'cnv_plot' | 'expression_dotplot' | 'embedding_panels'
+export type FigureKind = 'enrichment_heatmap' | 'enrichment_network' | 'composition_barplot' | 'expression_heatmap' | 'cnv_plot' | 'expression_dotplot' | 'embedding_panels' | 'expression_trend'
 
 export const FIGURE_KIND_LABELS: Record<FigureKind, string> = {
   enrichment_heatmap: 'Enrichment heatmap',
@@ -15,6 +16,7 @@ export const FIGURE_KIND_LABELS: Record<FigureKind, string> = {
   cnv_plot: 'CNV plot',
   expression_dotplot: 'Dot plot',
   embedding_panels: 'Panels',
+  expression_trend: 'Trend plot',
 }
 
 export interface FigureProvenance {
@@ -178,7 +180,7 @@ export interface PanelsSummaryData {
   note: string | null
 }
 
-export type FigureData = (EnrichmentHeatmapData | EnrichmentNetworkData | CrosstabData | ExpressionHeatmapData | CnvPlotData | ExpressionDotplotData | PanelsSummaryData) & FigureDataTag
+export type FigureData = (EnrichmentHeatmapData | EnrichmentNetworkData | CrosstabData | ExpressionHeatmapData | CnvPlotData | ExpressionDotplotData | PanelsSummaryData | TrendData) & FigureDataTag
 
 export interface BarplotConfigLike {
   columnA: string
@@ -203,7 +205,8 @@ export interface HeatmapConfigLike {
   cellIndices?: number[] | null
   markerSource?: MarkerSource | null
   dotplot?: Partial<DotplotOptions>
-  plotType?: 'heatmap' | 'dotplot'
+  plotType?: 'heatmap' | 'dotplot' | 'trend'
+  trend?: TrendOptions
   /** Heatmap only: labels of obsColumn to keep, in order; null = all. */
   groups?: string[] | null
   /** Heatmap aggregates: one column per group (see `groupColumnsFor`). */
@@ -288,6 +291,28 @@ export function heatmapFigureFromConfig(cfg: HeatmapConfigLike, cellSubset: stri
       ...scoringParams(cfg.geneSetScoring ?? DEFAULT_GENE_SET_SCORING),
       ...(src ? markerParams(src) : {}),
     } as Record<string, unknown>,
+  }
+}
+
+/** The trend plot the tab drew, as a figure: each line's cells and the mask
+ *  are frozen into the inputs (a named subset by name), so the figure keeps
+ *  drawing these cells after the selection changes. */
+export function trendFigureFromConfig(
+  cfg: HeatmapConfigLike, cellSubset: string | null, cells: number[] | null,
+  lineCells: (name: string) => number[] | undefined, transform: 'log1p' | null = null,
+) {
+  const t = trendOptionsOf(cfg)
+  if (!t) throw new Error('This configuration has no trend options')
+  return {
+    kind: 'expression_trend' as const,
+    inputs: {
+      gene_sets: (cfg.selectedGeneSets ?? []).map(geneSetGroupWire),
+      genes: t.genes,
+      position: positionWire(t.position, lineCells),
+      transform,
+      ...cellInputs(cellSubset, cells),
+    },
+    params: { ...t.params, ...scoringParams(cfg.geneSetScoring ?? DEFAULT_GENE_SET_SCORING) } as Record<string, unknown>,
   }
 }
 
@@ -389,6 +414,17 @@ export function defaultTitle(kind: FigureKind, inputs: Record<string, unknown>, 
   if (kind === 'composition_barplot') return `Composition of ${String(inputs.column_a)} by ${String(inputs.column_b)}`
   if (kind === 'embedding_panels') return `Panels: ${String(inputs.embedding)}`
   if (kind === 'cnv_plot') return `CNV plot: ${String(inputs.key)}`
+  if (kind === 'expression_trend') {
+    // The backend's _default_figure_title, word for word.
+    const names = [...((inputs.gene_sets as { name: string }[] | undefined) ?? []).map((s) => s.name), ...((inputs.genes as string[] | undefined) ?? [])]
+    const what = names.slice(0, 3).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '')
+    const pos = (inputs.position ?? {}) as { source?: string; lines?: { name: string }[]; column?: string; embedding?: string; dim?: number }
+    const axis = pos.source === 'line' ? `along ${(pos.lines ?? []).map((l) => l.name).join(', ')}`
+      : pos.source === 'groups' ? `by ${pos.column}`
+        : pos.source === 'embedding' ? `along ${pos.embedding} ${(pos.dim ?? 0) + 1}`
+          : `along ${pos.column}`
+    return `Trend: ${what} ${axis}`
+  }
   const sets = (inputs.gene_sets as { name: string }[] | undefined) ?? []
   const restrict = inputs.marker_restrict as { label: string } | null | undefined
   const markers = inputs.marker_key ? [`markers ${String(inputs.marker_key)}${restrict ? ` in ${restrict.label}` : ''}`] : []

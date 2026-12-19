@@ -112,6 +112,10 @@ Cells outside the cell mask are left out of every line.
 
 The expression heatmap can order its cells by a line: **By line position**, **By distance from line**, or **Category, then position** (grouped by a category, then ordered along the line within each group). These use the same projection, so a heatmap of a module's genes shows the profile the test found. See [Expression heatmaps and dot plots](../plots/expression.md).
 
+## Expression along a line
+
+**Plot expression along this line** in Line Tools opens the Expression tab's trend plot with this line on x: expression of genes and set scores against position along the line (or distance from it, as **Test against** is set), averaged over sliding windows of the line's cells. With no rows chosen yet, the modules of this line's gene association run (when it clustered genes into modules) become the rows, drawn as scores. Under the plot, template matching ranks genes against a pattern you draw along the line. See [Expression trends and template matching](../plots/trends.md).
+
 ## Tips and pitfalls
 
 !!! warning "Lines live on one embedding"
@@ -127,6 +131,7 @@ The expression heatmap can order its cells by a line: **By line position**, **By
 
 - [Shapes and text labels](../viewing/annotations.md)
 - [Expression heatmaps and dot plots](../plots/expression.md)
+- [Expression trends and template matching](../plots/trends.md)
 - [Gene sets](../genes/gene-sets.md)
 - [Enrichment (ORA and GSEA)](../genes/enrichment.md)
 - [Diffusion maps and pseudotime](diffusion.md)

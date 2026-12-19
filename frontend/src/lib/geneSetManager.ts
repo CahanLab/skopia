@@ -491,7 +491,7 @@ export function updateGeneSet(
  *  sets filed there can be seen and cleaned up. */
 export const MANAGER_ORDER: GeneSetCategoryType[] = [
   'manual', 'gene_clusters', 'similar_genes', 'diff_exp', 'spatial',
-  'marker_genes', 'line_association', 'enrichment',
+  'marker_genes', 'line_association', 'template_match', 'enrichment',
 ]
 
 export const NEW_FOLDER = '__new_folder__'

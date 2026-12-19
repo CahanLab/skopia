@@ -180,6 +180,7 @@ nav:
           - Merge spots: guide/spatial/merge-spots.md
       - Plots and figures:
           - Expression heatmaps and dot plots: guide/plots/expression.md
+          - Expression trends and template matching: guide/plots/trends.md
           - Composition barplots: guide/plots/barplot.md
           - Panels: guide/plots/panels.md
           - The Figures tab: guide/plots/figures.md

@@ -19,6 +19,7 @@ import scanpy as sc
 
 from .analysis_record import AnalysisRecord, SELECTION_CAP
 from .diffexp import compute_diffexp
+from .trends import PARAM_KEYS as _TREND_PARAM_KEYS
 
 
 def _nullable(arr: np.ndarray) -> list:
@@ -1396,6 +1397,9 @@ class DataAdaptor:
             "embedding_dims": embedding_dims,
             "obs_columns": obs_columns,
             "obs_dtypes": obs_dtypes,
+            # Booleans are "numeric" above (pandas counts them so); a reader
+            # that needs a real number, such as a trend plot's x, leaves these out.
+            "obs_boolean_columns": [c for c in obs_columns if pd.api.types.is_bool_dtype(self.adata.obs[c].dtype)],
             "score_matrices": score_matrices,
             # Integrated embeddings, for the Neighbors picker: an .obsm key
             # alone does not say it is a set of corrected PCs.
@@ -4534,53 +4538,15 @@ class DataAdaptor:
         Returns:
             Tuple of (positions, distances) arrays, each of shape (n_cells,)
         """
-        if len(line_points) < 2:
-            return np.zeros(len(embedding_coords)), np.full(len(embedding_coords), np.nan)
+        from skopia.trends import project_onto_polyline  # noqa: PLC0415
 
-        line_pts = np.array(line_points)
-        n_cells = len(embedding_coords)
-
-        # Compute cumulative arc length along line
-        segment_lengths = np.sqrt(np.sum(np.diff(line_pts, axis=0) ** 2, axis=1))
-        cumulative_lengths = np.concatenate([[0], np.cumsum(segment_lengths)])
-        total_length = cumulative_lengths[-1]
-
-        positions = np.zeros(n_cells)
-        distances = np.zeros(n_cells)
-
-        for i, cell_pt in enumerate(embedding_coords):
-            best_dist = np.inf
-            best_pos = 0.0
-
-            # Check each line segment
-            for j in range(len(line_pts) - 1):
-                p1 = line_pts[j]
-                p2 = line_pts[j + 1]
-                seg_vec = p2 - p1
-                seg_len_sq = np.dot(seg_vec, seg_vec)
-
-                if seg_len_sq < 1e-12:
-                    # Degenerate segment
-                    t = 0.0
-                else:
-                    # Project point onto segment
-                    t = max(0, min(1, np.dot(cell_pt - p1, seg_vec) / seg_len_sq))
-
-                # Closest point on this segment
-                closest = p1 + t * seg_vec
-                dist = np.sqrt(np.sum((cell_pt - closest) ** 2))
-
-                if dist < best_dist:
-                    best_dist = dist
-                    # Position along total line
-                    if total_length > 1e-12:
-                        best_pos = (cumulative_lengths[j] + t * segment_lengths[j]) / total_length
-                    else:
-                        best_pos = 0.0
-
-            positions[i] = best_pos
-            distances[i] = best_dist
-
+        positions, distances, _ = project_onto_polyline(np.asarray(line_points), embedding_coords)
+        if len(line_points) >= 2:
+            # Line association keeps what its own loop gave a cell with no
+            # coordinates: position 0, distance inf.
+            ok = np.isfinite(np.asarray(embedding_coords, dtype=np.float64)).all(axis=1)
+            positions = np.where(ok, positions, 0.0)
+            distances = np.where(ok, distances, np.inf)
         return positions, distances
 
     def compute_line_projections(self) -> dict[str, dict[str, np.ndarray]]:
@@ -5556,6 +5522,528 @@ class DataAdaptor:
             'distance_range_original': [float(dist_min), float(dist_max)],
             'distance_range_normalized': [0.0, 1.0],
         }
+
+    # =========================================================================
+    # Expression along an axis (trends.py): the trend plot and template matching
+    # =========================================================================
+
+    TREND_SOURCES = ('line', 'obs', 'embedding', 'groups')
+    TREND_LINE_MEASURES = ('position', 'distance', 'signed_distance')
+    # Cells drawn as dots under the lines: per series, and over the whole plot.
+    TREND_CELLS_PER_SERIES = 2000
+    TREND_CELLS_TOTAL = 20000
+
+    def _clean_cell_list(self, idx: Any, what: str) -> list[int]:
+        if not isinstance(idx, list) or not all(isinstance(i, (int, np.integer)) and not isinstance(i, bool)
+                                                for i in idx):
+            raise ValueError(f'{what} must be a list of cell indices')
+        clean = list(dict.fromkeys(int(i) for i in idx))
+        if clean and (min(clean) < 0 or max(clean) >= self.n_cells):
+            raise ValueError(f'{what} out of range')
+        return clean
+
+    def trend_position_spec(self, position: Any) -> dict[str, Any]:
+        """The x axis of a trend plot, checked and cleaned: a drawn line (or
+        several, pooled), a numeric ``.obs`` column, one dimension of an
+        ``.obsm`` matrix, or the labels of a label column (trends.py)."""
+        if not isinstance(position, Mapping):
+            raise ValueError('position must be an object with a source')
+        source = position.get('source')
+        if source == 'line':
+            entries = position.get('lines')
+            if not isinstance(entries, list) or not entries:
+                raise ValueError('position.lines must name at least one drawn line')
+            known = {line.get('name'): line for line in self._drawn_lines}
+            lines = []
+            for entry in entries:
+                name = entry.get('name') if isinstance(entry, Mapping) else None
+                line = known.get(name)
+                if line is None:
+                    raise ValueError(f"Line '{name}' not found")
+                if len(line.get('smoothedPoints') or line.get('points') or []) < 2:
+                    raise ValueError(f"Line '{name}' needs at least two points")
+                if line.get('embeddingName', '') not in self.adata.obsm:
+                    raise ValueError(f"Line '{name}': embedding '{line.get('embeddingName')}' not found")
+                idx = entry.get('cell_indices')
+                lines.append({'name': str(name), 'reversed': bool(entry.get('reversed', False)),
+                              'cell_indices': None if idx is None
+                              else self._clean_cell_list(idx, f"Line '{name}' cell_indices")})
+            measure = position.get('measure') or 'position'
+            if measure not in self.TREND_LINE_MEASURES:
+                raise ValueError(f"position.measure must be one of {', '.join(self.TREND_LINE_MEASURES)}, "
+                                 f"got {measure!r}")
+            return {'source': 'line', 'lines': lines, 'measure': measure}
+        if source == 'obs':
+            col = position.get('column')
+            if not col or col not in self.adata.obs.columns:
+                raise ValueError(f"position.column: column '{col}' not found in .obs")
+            if self._obs_kind(self.adata.obs[col]) not in ('integer', 'float'):
+                raise ValueError(f"position.column: '{col}' is not a numeric column; "
+                                 "a label column goes on x as source 'groups'")
+            return {'source': 'obs', 'column': str(col)}
+        if source == 'embedding':
+            emb = position.get('embedding')
+            if not emb or emb not in self.adata.obsm:
+                raise ValueError(f"position.embedding: '{emb}' is not an .obsm embedding")
+            width = self._obsm_array(emb).shape[1]
+            dim = position.get('dim', 0)
+            if not isinstance(dim, (int, np.integer)) or isinstance(dim, bool) or not 0 <= int(dim) < width:
+                raise ValueError(f'position.dim must be a dimension of {emb} (0..{width - 1}); got {dim!r}')
+            return {'source': 'embedding', 'embedding': str(emb), 'dim': int(dim)}
+        if source == 'groups':
+            (col,) = self._label_columns([position.get('column')], 'position.column')
+            groups = position.get('groups')
+            if groups is not None:
+                if not isinstance(groups, list) or not groups or not all(isinstance(g, str) for g in groups):
+                    raise ValueError('position.groups must be a non-empty list of labels, or null for all of them')
+                present = set(self.adata.obs[col].astype(str).unique())
+                unknown = [g for g in groups if g not in present]
+                if unknown:
+                    raise ValueError(f"position.groups: {', '.join(repr(g) for g in unknown)} are not labels of '{col}'")
+                groups = list(dict.fromkeys(groups))
+            return {'source': 'groups', 'column': col, 'groups': groups}
+        raise ValueError(f"position.source must be one of {', '.join(self.TREND_SOURCES)}, got {source!r}")
+
+    def _trend_axis(self, spec: dict[str, Any], cells: np.ndarray) -> dict[str, Any]:
+        """Which cells a trend plot counts (``rows``, cell indices that may
+        repeat when pooled lines share cells) and each one's x: a number, or
+        a label on a groups axis with the order its labels go in."""
+        from skopia import trends  # noqa: PLC0415
+        from skopia.heatmap import level_order  # noqa: PLC0415
+
+        source = spec['source']
+        if source == 'line':
+            allowed = np.zeros(self.n_cells, dtype=bool)
+            allowed[cells] = True
+            measure = spec['measure']
+            known = {line.get('name'): line for line in self._drawn_lines}
+            rows, xs, notes, empty = [], [], [], []
+            for entry in spec['lines']:
+                line = known[entry['name']]
+                coords = self._line_view_coords(line)
+                pos, dist, signed = trends.project_onto_polyline(
+                    np.asarray(line.get('smoothedPoints') or line.get('points')), coords,
+                    closed=bool(line.get('closed')))
+                use = (np.arange(self.n_cells) if entry['cell_indices'] is None
+                       else np.asarray(entry['cell_indices'], dtype=np.int64))
+                use = use[allowed[use]]
+                n_off = int((~np.isfinite(np.asarray(coords, dtype=np.float64)[use]).all(axis=1)).sum())
+                if n_off == len(use):
+                    empty.append(entry['name'])
+                elif n_off:
+                    notes.append(f"{n_off} cells have no coordinates in {line.get('embeddingName')} "
+                                 f"(line {entry['name']}); left out")
+                val = {'position': pos, 'distance': dist, 'signed_distance': signed}[measure][use]
+                if entry['reversed'] and measure == 'position':
+                    val = 1.0 - val
+                elif entry['reversed'] and measure == 'signed_distance':
+                    val = -val
+                rows.append(use)
+                xs.append(val)
+            names = ', '.join(e['name'] for e in spec['lines'])
+            if len(empty) == len(spec['lines']):
+                raise ValueError(f"No cells to plot on {', '.join(empty)}: the cell mask, the cells given for "
+                                 'the lines, or their coordinates in the embedding leave none')
+            notes.extend(f'Line {name} has no cells to plot: its cells are outside the cell mask '
+                         'or have no coordinates in its embedding' for name in empty)
+            label = {'position': f'position along {names}', 'distance': f'distance from {names}',
+                     'signed_distance': f'signed distance from {names} (left of a line, outside a shape: positive)'}[measure]
+            return {'rows': np.concatenate(rows), 'x': np.concatenate(xs), 'label': label, 'kind': 'continuous',
+                    'notes': notes}
+        if source == 'obs':
+            x = pd.to_numeric(self.adata.obs[spec['column']], errors='coerce').to_numpy(dtype=np.float64)
+            return {'rows': cells, 'x': x[cells], 'label': spec['column'], 'kind': 'continuous'}
+        if source == 'embedding':
+            x = self._obsm_array(spec['embedding'])[:, spec['dim']].astype(np.float64)
+            return {'rows': cells, 'x': x[cells], 'label': f"{spec['embedding']} {spec['dim'] + 1}",
+                    'kind': 'continuous'}
+        column = self.adata.obs[spec['column']]
+        labels = column.astype(str).to_numpy()[cells]
+        order = spec['groups'] or level_order(column, labels)
+        return {'rows': cells, 'x': labels, 'label': spec['column'], 'kind': 'groups', 'order': order}
+
+    @staticmethod
+    def _trend_points(axis: dict[str, Any], p: dict[str, Any]):
+        from skopia import trends  # noqa: PLC0415
+        if axis['kind'] == 'groups':
+            return trends.group_points(axis['x'], axis['order'])
+        if p['binning'] == 'bins':
+            return trends.bin_points(axis['x'], p['n_bins'], p['bin_spacing'])
+        return trends.window_points(axis['x'], p['n_points'], p['window_fraction'], min_size=p['min_cells'])
+
+    def _trend_params(self, params: dict[str, Any]) -> dict[str, Any]:
+        from skopia import trends  # noqa: PLC0415
+        from skopia.heatmap import _check_gene_set_scoring  # noqa: PLC0415
+        unknown = sorted(set(params) - set(trends.PARAM_KEYS))
+        if unknown:
+            raise ValueError(f'unknown trend params: {unknown}')
+        p = {**trends.DEFAULTS, **params}
+        for key, allowed in (('binning', trends.BINNINGS), ('bin_spacing', trends.BIN_SPACINGS),
+                             ('set_values', trends.SET_VALUES), ('layout', trends.LAYOUTS),
+                             ('y_scale', trends.Y_SCALES), ('band', trends.BANDS)):
+            if p[key] not in allowed:
+                raise ValueError(f"{key} must be one of {', '.join(allowed)}, got {p[key]!r}")
+        for key, hi in (('n_points', 500), ('n_bins', 500), ('min_cells', 10 ** 7)):
+            v = p[key]
+            if not isinstance(v, (int, np.integer)) or isinstance(v, bool) or not 1 <= int(v) <= hi:
+                raise ValueError(f'{key} must be a whole number from 1 to {hi}, got {v!r}')
+            p[key] = int(v)
+        f = p['window_fraction']
+        if not isinstance(f, (int, float)) or isinstance(f, bool) or not 0 < float(f) <= 1:
+            raise ValueError(f'window_fraction must be above 0 and at most 1, got {f!r}')
+        p['window_fraction'] = float(f)
+        p['split_by'] = self._label_columns(p['split_by'], 'split_by') or None
+        p['show_cells'] = bool(p['show_cells'])
+        _check_gene_set_scoring(p['gene_set_scoring_method'], p['gene_set_per_gene_norm'],
+                                p['gene_set_per_gene_clip'], p['gene_set_aggregation'])
+        return p
+
+    def _trend_rows(self, gene_sets: list[dict[str, Any]] | None, genes: list[str] | None,
+                    notes: list[str]) -> list[dict[str, Any]]:
+        """The rows of a trend plot: Gene Panel sets (kind ``set``, even with
+        one gene) and genes typed in (kind ``gene``), each reduced to the genes
+        present and not hidden by the gene mask."""
+        var = self.adata.var.index
+        rows: list[dict[str, Any]] = []
+        for gs in gene_sets or []:
+            name = str(gs.get('name') or 'set')
+            present = [g for g in dict.fromkeys(str(g) for g in gs.get('genes') or []) if g in var]
+            visible, _ = self._filter_to_visible(present)
+            if not visible:
+                notes.append(f"Set '{name}' has none of its genes in the data, or the gene mask hides them; left out")
+                continue
+            row: dict[str, Any] = {'name': name, 'kind': 'set', 'genes': visible}
+            if gs.get('genes_down'):
+                row['genes_down'] = [str(g) for g in gs['genes_down']]
+            rows.append(row)
+        typed = list(dict.fromkeys(str(g) for g in genes or []))
+        visible, _ = self._filter_to_visible([g for g in typed if g in var])
+        shown = set(visible)
+        for g in typed:
+            if g in shown:
+                rows.append({'name': g, 'kind': 'gene', 'genes': [g]})
+        missing = [g for g in typed if g not in shown]
+        if missing:
+            notes.append('Not in the data, or hidden by the gene mask: '
+                         + ', '.join(missing[:20]) + (' …' if len(missing) > 20 else ''))
+        if not rows:
+            raise ValueError('Nothing to plot: none of the genes is in the data, or the gene mask hides them all')
+        return rows
+
+    def _trend_cells(self, cell_indices: list[int] | None) -> np.ndarray:
+        if cell_indices is None:
+            return np.arange(self.n_cells)
+        return np.asarray(sorted(self._clean_cell_list(list(cell_indices), 'cell_indices')), dtype=np.int64)
+
+    def trend_data(self, gene_sets: list[dict[str, Any]] | None, genes: list[str] | None, position: Any, *,
+                   transform: str | None = None, cell_indices: list[int] | None = None,
+                   **params: Any) -> dict[str, Any]:
+        """Expression along a chosen axis: for each series (a combination of
+        the ``split_by`` labels) and each row, the mean of the cells at each
+        point of x. Sets are drawn as their members, their score (the
+        embedding's own per-cell score, averaged per point) or both; see
+        ``trends.DEFAULTS`` for the params and the design doc
+        (docs/superpowers/specs/2026-12-19-expression-trends-design.md)."""
+        import scipy.sparse as sp  # noqa: PLC0415
+
+        from skopia import trends  # noqa: PLC0415
+        from skopia.heatmap import GROUP_SEPARATOR, _aggregate_gene_sets, level_order, nested_codes  # noqa: PLC0415
+
+        if transform not in (None, 'log1p'):
+            raise ValueError("transform must be null or 'log1p'")
+        p = self._trend_params(params)
+        spec = self.trend_position_spec(position)
+        notes: list[str] = []
+        rows = self._trend_rows(gene_sets, genes, notes)
+        axis = self._trend_axis(spec, self._trend_cells(cell_indices))
+        notes.extend(axis.get('notes', []))
+        cells = axis['rows']
+        if len(cells) == 0:
+            raise ValueError('No cells to plot: the mask, or the cells given for the lines, leave none')
+        pts = self._trend_points(axis, p)
+        if pts.W.shape[1] == 0:
+            raise ValueError('No cell has a position on this axis')
+        # Cells in no point (a label left out, no position) are not plotted.
+        keep = np.flatnonzero(np.asarray(pts.W.sum(axis=1)).ravel() > 0)
+        cells = cells[keep]
+        axis = {**axis, 'x': axis['x'][keep]}
+        pts.W = pts.W[keep]
+
+        split_cols = p['split_by'] or []
+        if split_cols:
+            level_values = [self.adata.obs[c].astype(str).to_numpy()[cells] for c in split_cols]
+            orders = [level_order(self.adata.obs[c], lv) for c, lv in zip(split_cols, level_values)]
+            combos, codes = nested_codes(level_values, orders)
+        else:
+            combos, codes = [()], np.zeros(len(cells), dtype=np.int64)
+        layout = p['layout'] if p['layout'] != 'auto' else ('by_row' if split_cols else 'by_split')
+        members = p['set_values'] in ('genes', 'both') and (layout == 'by_split' or not split_cols)
+        if p['set_values'] == 'genes' and not members and any(r['kind'] == 'set' for r in rows):
+            notes.append('With a split and one panel per row, each set is drawn as its score: '
+                         'its members times the splits would be unreadable')
+
+        # The per-cell columns: genes (typed, and members when drawn), set scores.
+        gene_list: list[str] = []
+        for r in rows:
+            if r['kind'] == 'gene' or members:
+                gene_list.extend(g for g in r['genes'] if g not in gene_list)
+        src = self.normalized_adata if transform == 'log1p' else self.adata
+        gcol = {g: i for i, g in enumerate(gene_list)}
+        Xg = src.X[cells][:, [src.var.index.get_loc(g) for g in gene_list]] if gene_list else np.zeros((len(cells), 0))
+        Xg = sp.csr_matrix(Xg, dtype=np.float64) if sp.issparse(Xg) else np.asarray(Xg, dtype=np.float64)
+        set_rows = [i for i, r in enumerate(rows) if r['kind'] == 'set'
+                    and (p['set_values'] in ('score', 'both') or not members)]
+        scol: dict[int, int] = {}
+        S = np.zeros((len(cells), 0))
+        if set_rows:
+            groups = [{'name': rows[i]['name'], 'genes': rows[i]['genes'],
+                       **({'genes_down': rows[i]['genes_down']} if rows[i].get('genes_down') else {})} for i in set_rows]
+            visible = [g for i in set_rows for g in rows[i]['genes']]
+            S, _, _ = _aggregate_gene_sets(
+                self, cells, visible, groups, transform=transform, scoring_method=p['gene_set_scoring_method'],
+                per_gene_norm=p['gene_set_per_gene_norm'], per_gene_clip=float(p['gene_set_per_gene_clip']),
+                aggregation=p['gene_set_aggregation'])
+            scol = {i: k for k, i in enumerate(set_rows)}
+
+        # Which line each series draws: (row, role, gene, matrix, column).
+        plan: list[tuple[int, str, str | None, str, int]] = []
+        for i, r in enumerate(rows):
+            if r['kind'] == 'gene':
+                plan.append((i, 'gene', r['genes'][0], 'g', gcol[r['genes'][0]]))
+                continue
+            if members:
+                plan.extend((i, 'member', g, 'g', gcol[g]) for g in r['genes'])
+            if i in scol:
+                plan.append((i, 'score', None, 's', scol[i]))
+
+        n_pts = pts.W.shape[1]
+        raw, raw_sd, raw_n, series_split = [], [], [], []
+        splits, dropped, n_cells_point = [], [], []
+        gapped: set[int] = set()
+        for j, combo in enumerate(combos):
+            sel = np.flatnonzero(codes == j)
+            label = GROUP_SEPARATOR.join(combo) if combo else None
+            Wj = pts.W[sel]
+            mg, sg, n = trends.point_means(Wj, Xg[sel])
+            ms, ss, _ = trends.point_means(Wj, S[sel])
+            gap = n < p['min_cells']
+            if gap.all():
+                dropped.append({'label': label, 'n_cells': int(len(sel))})
+                continue
+            gapped.update(np.flatnonzero(gap & (n > 0)).tolist())
+            split_index = len(splits)
+            splits.append({'label': label, 'levels': list(combo), 'n_cells': int(len(sel))})
+            n_cells_point.append(n.tolist())
+            for (_, _, _, which, col) in plan:
+                m, s = (mg, sg) if which == 'g' else (ms, ss)
+                v = m[:, col].copy()
+                sd = s[:, col].copy()
+                v[gap] = np.nan
+                sd[gap] = np.nan
+                raw.append(v)
+                raw_sd.append(sd)
+                raw_n.append(n)
+                series_split.append((split_index, sel))
+        if not splits:
+            raise ValueError(f"Every series has fewer than {p['min_cells']} cells at every point; "
+                             'lower min_cells or plot fewer splits')
+
+        values = np.vstack(raw)
+        scaled, slope, offset = trends.scale_series(values, p['y_scale'])
+        if p['band'] == 'none':
+            band = np.full_like(values, np.nan)
+        else:
+            with np.errstate(invalid='ignore', divide='ignore'):
+                sd = np.vstack(raw_sd)
+                band = sd if p['band'] == 'sd' else sd / np.sqrt(np.vstack(raw_n))
+        lo = scaled - band * slope[:, None]
+        hi = scaled + band * slope[:, None]
+
+        show_cells = p['show_cells'] and axis['kind'] == 'continuous' and p['y_scale'] == 'values'
+        if p['show_cells'] and not show_cells:
+            notes.append('Dots for cells are drawn only on a continuous axis with Values on y')
+        n_series = len(raw)
+        per_series = min(self.TREND_CELLS_PER_SERIES, self.TREND_CELLS_TOTAL // max(1, n_series))
+        rng = np.random.default_rng(0)
+
+        def finite(a) -> list[float | None]:
+            return [float(v) if np.isfinite(v) else None for v in np.asarray(a, dtype=np.float64)]
+
+        series = []
+        k = 0
+        for split_index in range(len(splits)):
+            for (row, role, gene, which, col) in plan:
+                cell_dots = None
+                if show_cells:
+                    sel = series_split[k][1]
+                    take = np.sort(rng.choice(sel, size=min(per_series, len(sel)), replace=False)) if len(sel) else sel
+                    mat = Xg if which == 'g' else S
+                    yv = mat[take][:, col]
+                    yv = np.asarray(yv.todense()).ravel() if sp.issparse(yv) else np.asarray(yv).ravel()
+                    cell_dots = {'x': finite(axis['x'][take]), 'y': finite(yv)}
+                series.append({'row': row, 'role': role, 'gene': gene, 'split': split_index,
+                               'values': finite(scaled[k]),
+                               'lo': None if p['band'] == 'none' else finite(lo[k]),
+                               'hi': None if p['band'] == 'none' else finite(hi[k]),
+                               'cells': cell_dots})
+                k += 1
+
+        if p['y_scale'] == 'values':
+            roles = ({s['role'] for s in series} if layout == 'by_split' else None)
+            mixed = (roles is not None and 'score' in roles and roles & {'gene', 'member'}) or (
+                layout == 'by_row' and any({s['role'] for s in series if s['row'] == i} >= {'score', 'member'}
+                                           for i in range(len(rows))))
+            if mixed:
+                notes.append("Set scores and gene expression share this y axis but not their units: a set's score "
+                             'is its genes scored as Display scores sets (by default each gene standardized first)')
+        if gapped:
+            what = (', '.join(pts.labels[i] for i in sorted(gapped)) if pts.labels is not None
+                    else f'{len(gapped)} of {n_pts} points')
+            notes.append(f"Gaps where a series has fewer than {p['min_cells']} cells: {what}")
+
+        every = np.concatenate([scaled[np.isfinite(scaled)], lo[np.isfinite(lo)], hi[np.isfinite(hi)]]
+                               + [np.asarray([v for v in s['cells']['y'] if v is not None]) for s in series
+                                  if s['cells']])
+        split_colors = None
+        if len(split_cols) == 1:
+            colors = self._get_category_colors(split_cols[0])
+            if colors:
+                cats = [str(c) for c in self.adata.obs[split_cols[0]].cat.categories]
+                split_colors = dict(zip(cats, colors))
+        y_label = {'minmax': 'each line scaled to 0..1', 'zscore': 'each line as a z-score over its points',
+                   'values': 'expression' + (' (log1p of normalized counts)' if transform == 'log1p' else '')}[p['y_scale']]
+        x_points = [{'x': None if pts.labels is not None else float(pts.x[i]),
+                     'lo': None if pts.labels is not None else float(pts.lo[i]),
+                     'hi': None if pts.labels is not None else float(pts.hi[i]),
+                     'label': pts.labels[i] if pts.labels is not None else None,
+                     'n_cells': int(pts.n_cells[i])} for i in range(n_pts)]
+        return {
+            'x': {'kind': axis['kind'], 'label': axis['label'], 'points': x_points},
+            'rows': [{'name': r['name'], 'kind': r['kind'], 'genes': r['genes']} for r in rows],
+            'splits': splits, 'split_by': list(split_cols), 'dropped_splits': dropped,
+            'series': series, 'n_cells_point': n_cells_point, 'n_cells': int(len(np.unique(cells))),
+            'layout': layout, 'y_scale': p['y_scale'], 'set_values': p['set_values'], 'band': p['band'],
+            'y_label': y_label, 'notes': notes, 'split_colors': split_colors,
+            'value_range': [float(every.min()), float(every.max())] if len(every) else [0.0, 1.0],
+            'label_columns': [str(c) for c in self.adata.obs.columns
+                              if self._obs_kind(self.adata.obs[c]) in self._LABEL_KINDS],
+            'background': p['background'], 'transform': transform,
+        }
+
+    TEMPLATE_GENE_CHUNK = 2000
+
+    def prepare_template_match(
+        self, position: Any, template: Any, *, gene_subset: str | list[str] | dict[str, Any] | None = None,
+        transform: str | None = None, cell_indices: list[int] | None = None,
+        binning: str = 'window', n_points: int = 50, window_fraction: float = 0.1, n_bins: int = 20,
+        bin_spacing: str = 'width', min_cells: int = 10, method: str = 'pearson', direction: str = 'similar',
+        max_q: float | None = 0.05, top_n: int = 100, min_cells_expressing: int = 10,
+    ) -> tuple[Callable[..., dict[str, Any]], Callable[[dict[str, Any]], dict[str, Any]]]:
+        """Genes whose expression along the trend plot's axis follows a template.
+
+        The cells and points are the plot's own, without its split; a point
+        with fewer than ``min_cells`` cells is left out. Read-only, like line
+        association: nothing is written to the AnnData. See
+        ``trends.match_genes`` for the score (r) and the test (z, p; q by
+        Benjamini-Hochberg over the genes tested).
+        """
+        from skopia import trends  # noqa: PLC0415
+
+        if transform not in (None, 'log1p'):
+            raise ValueError("transform must be null or 'log1p'")
+        if method not in trends.MATCH_METHODS:
+            raise ValueError(f"method must be one of {', '.join(trends.MATCH_METHODS)}, got {method!r}")
+        if direction not in trends.MATCH_DIRECTIONS:
+            raise ValueError(f"direction must be one of {', '.join(trends.MATCH_DIRECTIONS)}, got {direction!r}")
+        if max_q is not None and (isinstance(max_q, bool) or not 0 < float(max_q) <= 1):
+            raise ValueError(f'max_q must be above 0 and at most 1, or null to rank every gene; got {max_q!r}')
+        for key, v in (('top_n', top_n), ('min_cells_expressing', min_cells_expressing)):
+            if not isinstance(v, (int, np.integer)) or isinstance(v, bool) or v < 1:
+                raise ValueError(f'{key} must be a whole number of at least 1, got {v!r}')
+        p = self._trend_params({'binning': binning, 'n_points': n_points, 'window_fraction': window_fraction,
+                                'n_bins': n_bins, 'bin_spacing': bin_spacing, 'min_cells': min_cells})
+        spec = self.trend_position_spec(position)
+        axis = self._trend_axis(spec, self._trend_cells(cell_indices))
+        pts = self._trend_points(axis, p)
+        keep_pts = np.flatnonzero(pts.n_cells >= p['min_cells'])
+        if len(keep_pts) < 3:
+            raise ValueError(f"Template matching needs at least three points with {p['min_cells']} cells or more; "
+                             f'this axis has {len(keep_pts)}')
+        pts = trends.Points(W=pts.W[:, keep_pts], x=pts.x[keep_pts], lo=pts.lo[keep_pts], hi=pts.hi[keep_pts],
+                            labels=None if pts.labels is None else [pts.labels[i] for i in keep_pts])
+        keep = np.flatnonzero(np.asarray(pts.W.sum(axis=1)).ravel() > 0)
+        # Pooled lines that share cells give a cell one row per line. The
+        # permutation is over cells, so the rows fold into one row per cell
+        # whose memberships are counts: profiles stay the rows' means, and a
+        # cell is not counted as two independent draws.
+        import scipy.sparse as sp  # noqa: PLC0415
+        cells, inverse = np.unique(axis['rows'][keep], return_inverse=True)
+        fold = sp.csr_matrix((np.ones(len(keep)), (inverse, np.arange(len(keep)))), shape=(len(cells), len(keep)))
+        W = (fold @ pts.W[keep]).tocsr()
+        t = trends.template_at(template if isinstance(template, Mapping) else {}, pts)
+        gene_mask, _, _ = self._resolve_gene_mask(gene_subset)
+        gene_idx = np.flatnonzero(gene_mask)
+        if not len(gene_idx):
+            raise ValueError('No genes to search: the gene subset and the gene mask leave none')
+        src = self.normalized_adata if transform == 'log1p' else self.adata
+        # A copy of the plotted cells' rows: the task must not see later edits.
+        X = src.X[cells][:, gene_idx]
+        names = [str(g) for g in src.var.index[gene_idx]]
+        snap = {'method': method, 'direction': direction, 'max_q': None if max_q is None else float(max_q),
+                'top_n': int(top_n), 'min_cells_expressing': int(min_cells_expressing)}
+        x_points = [{'x': None if pts.labels is not None else float(pts.x[i]),
+                     'lo': None if pts.labels is not None else float(pts.lo[i]),
+                     'hi': None if pts.labels is not None else float(pts.hi[i]),
+                     'label': pts.labels[i] if pts.labels is not None else None,
+                     'n_cells': int(pts.n_cells[i])} for i in range(W.shape[1])]
+        meta = {'points': x_points, 'template': [float(v) for v in t], 'x_label': axis['label'],
+                'x_kind': axis['kind'], 'n_cells': int(len(cells)), 'n_candidates': len(names), **snap}
+
+        def compute_fn(report: Callable[[float, str], None] | None = None) -> dict[str, Any]:
+            n = len(names)
+            parts: dict[str, list[np.ndarray]] = {k: [] for k in ('r', 'z', 'p', 'tested', 'mean', 'pct', 'profile')}
+            step = self.TEMPLATE_GENE_CHUNK
+            for start in range(0, n, step):
+                res = trends.match_genes(W, t, X[:, start:start + step], method=snap['method'],
+                                         direction=snap['direction'],
+                                         min_cells_expressing=snap['min_cells_expressing'])
+                for k in parts:
+                    parts[k].append(res[k])
+                if report:
+                    done = min(n, start + step)
+                    report(done / n, f'Scored {done:,} of {n:,} genes')
+            r, z, pv, tested, mean, pct = (np.concatenate(parts[k]) for k in ('r', 'z', 'p', 'tested', 'mean', 'pct'))
+            profile = np.vstack(parts['profile'])
+            q = trends.bh(pv)
+            ok = tested & (q <= snap['max_q'] if snap['max_q'] is not None else tested)
+            if snap['direction'] == 'similar':
+                ok &= r > 0
+                order = np.argsort(-np.where(ok, r, -np.inf), kind='stable')
+            elif snap['direction'] == 'opposite':
+                ok &= r < 0
+                order = np.argsort(np.where(ok, r, np.inf), kind='stable')
+            else:
+                order = np.argsort(-np.where(ok, np.abs(r), -np.inf), kind='stable')
+            chosen = [i for i in order[:int(ok.sum())]][:snap['top_n']]
+
+            def num(v: float) -> float | None:
+                return float(v) if np.isfinite(v) else None
+
+            genes = []
+            for i in chosen:
+                prof = profile[i]
+                peak = int(np.nanargmax(prof)) if np.isfinite(prof).any() else 0
+                genes.append({'gene': names[i], 'r': num(r[i]), 'z': num(z[i]), 'p': num(pv[i]), 'q': num(q[i]),
+                              'mean': num(mean[i]), 'pct': num(pct[i]),
+                              'peak_x': x_points[peak]['x'], 'peak_label': x_points[peak]['label'],
+                              'profile': [num(v) for v in prof]})
+            return {**meta, 'genes': genes, 'n_tested': int(tested.sum()), 'n_passing': int(ok.sum()),
+                    'n_skipped': int((~tested).sum())}
+
+        def apply_fn(result: dict[str, Any]) -> dict[str, Any]:
+            return result   # read-only: the ranking is the result
+
+        return compute_fn, apply_fn
 
     # =========================================================================
     # Scanpy analysis methods
@@ -7880,7 +8368,7 @@ class DataAdaptor:
     FIGURES_UNS_KEY = 'skopia_figures'
     FIGURES_SEQ_KEY = 'skopia_figures_seq'
     FIGURE_KINDS = ('enrichment_heatmap', 'enrichment_network', 'composition_barplot', 'expression_heatmap',
-                    'cnv_plot', 'expression_dotplot', 'embedding_panels')
+                    'cnv_plot', 'expression_dotplot', 'embedding_panels', 'expression_trend')
     # Kinds renamed since a file or an analysis record may have been written.
     # cnv_heatmap became cnv_plot (2026-12-18) when it gained a line plot.
     _LEGACY_FIGURE_KINDS = {'cnv_heatmap': 'cnv_plot'}
@@ -7918,6 +8406,7 @@ class DataAdaptor:
                                                     'background'),
         'embedding_panels': ('rows', 'cols', 'background', 'point_size', 'point_opacity', 'show_grid', 'grid_color',
                              'grid_line_width', 'grid_divisions', 'panels', 'overlay', 'scoring'),
+        'expression_trend': _TREND_PARAM_KEYS,
     }
 
     def _figure_store(self) -> dict[str, str]:
@@ -8045,6 +8534,23 @@ class DataAdaptor:
                                  f"have {sorted(self._cnv_store()) or 'none'}")
             # The grouping is a param (group_by), so the Figures tab can change it.
             return {'key': str(key), **self._figure_cell_inputs(inputs)}
+        if kind == 'expression_trend':
+            sets = inputs.get('gene_sets') or []
+            if not isinstance(sets, list) or not all(isinstance(s, dict) and s.get('genes') for s in sets):
+                raise ValueError('inputs.gene_sets must be a list of {name, genes}')
+            genes = inputs.get('genes') or []
+            if not isinstance(genes, list) or not all(isinstance(g, str) for g in genes):
+                raise ValueError('inputs.genes must be a list of gene names')
+            if not sets and not genes:
+                raise ValueError('A trend figure needs a gene set or a gene to draw')
+            transform = inputs.get('transform') or None
+            if transform not in (None, 'log1p'):
+                raise ValueError("inputs.transform must be null or 'log1p'")
+            # Line cells (each line's projections narrowed by the mask) are
+            # frozen in the position, like the figure's own cell list.
+            return {'gene_sets': self._figure_gene_sets(sets), 'genes': list(dict.fromkeys(genes)),
+                    'position': self.trend_position_spec(inputs.get('position')), 'transform': transform,
+                    **self._figure_cell_inputs(inputs)}
         raise ValueError(f"Unknown figure kind '{kind}'; expected one of {', '.join(self.FIGURE_KINDS)}")
 
     def _check_panels_params(self, params: dict[str, Any]) -> None:
@@ -8379,6 +8885,21 @@ class DataAdaptor:
                    for s_ in inp.get('gene_sets') or []]
         return groups
 
+    def _check_trend_inputs_present(self, position: dict[str, Any], params: dict[str, Any]) -> None:
+        """A trend figure whose line, column or embedding is gone cannot be
+        drawn: the plot would otherwise fail with a 400 that reads like a
+        mistake in the request."""
+        lines = {line.get('name') for line in self.get_lines()}
+        for entry in position.get('lines') or []:
+            if entry['name'] not in lines:
+                raise FigureInputMissing(f"Drawn line '{entry['name']}' no longer exists; the figure cannot be drawn")
+        for col in [position.get('column'), *(params.get('split_by') or [])]:
+            if col and col not in self.adata.obs.columns:
+                raise FigureInputMissing(f"Column '{col}' no longer exists; the figure cannot be drawn")
+        emb = position.get('embedding')
+        if emb and emb not in self.adata.obsm:
+            raise FigureInputMissing(f"Embedding '{emb}' no longer exists; the figure cannot be drawn")
+
     @staticmethod
     def _figure_gene_sets(sets: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Name and genes of each set, plus its down genes when it has any:
@@ -8458,6 +8979,15 @@ class DataAdaptor:
             return f"Panels: {inputs['embedding']}"
         if kind == 'cnv_plot':
             return f"CNV plot: {inputs['key']}"
+        if kind == 'expression_trend':
+            names = [s['name'] for s in inputs['gene_sets']] + list(inputs['genes'])
+            what = ', '.join(names[:3]) + (f' and {len(names) - 3} more' if len(names) > 3 else '')
+            pos = inputs['position']
+            axis = {'line': lambda: 'along ' + ', '.join(entry['name'] for entry in pos.get('lines') or []),
+                    'obs': lambda: f"along {pos.get('column')}",
+                    'embedding': lambda: f"along {pos.get('embedding')} {int(pos.get('dim', 0)) + 1}",
+                    'groups': lambda: f"by {pos.get('column')}"}[pos['source']]()
+            return f'Trend: {what} {axis}'
         if kind in ('enrichment_heatmap', 'enrichment_network'):
             keys = inputs['enrichment_keys']
             store = self._enrichment_store()
@@ -8505,6 +9035,8 @@ class DataAdaptor:
             self._check_dotplot_params(merged)
         if kind == 'cnv_plot':
             self._check_cnv_params(merged)
+        if kind == 'expression_trend':
+            self._trend_params(merged)
         if kind == 'enrichment_heatmap':
             self._check_enrichment_order_params(merged)
         if kind == 'embedding_panels':
@@ -8540,15 +9072,23 @@ class DataAdaptor:
     def _loggable_inputs(inputs: dict[str, Any]) -> dict[str, Any]:
         """Inputs as they go into the record: an index list beyond the record's
         selection cap is replaced by its size (the figure itself keeps it)."""
-        idx = inputs.get('cell_indices')
-        if not idx:
-            return dict(inputs)
-        out = {k: v for k, v in inputs.items() if k != 'cell_indices'}
-        out['n_cell_indices'] = len(idx)
-        if len(idx) <= SELECTION_CAP:
-            out['cell_indices'] = list(idx)
-        else:
-            out['cell_indices_omitted'] = True
+        def capped(entry: dict[str, Any]) -> dict[str, Any]:
+            idx = entry.get('cell_indices')
+            if not idx:
+                return dict(entry)
+            out = {k: v for k, v in entry.items() if k != 'cell_indices'}
+            out['n_cell_indices'] = len(idx)
+            if len(idx) <= SELECTION_CAP:
+                out['cell_indices'] = list(idx)
+            else:
+                out['cell_indices_omitted'] = True
+            return out
+
+        out = capped(inputs)
+        # A trend figure's lines carry their own cells.
+        pos = out.get('position')
+        if isinstance(pos, dict) and isinstance(pos.get('lines'), list):
+            out['position'] = {**pos, 'lines': [capped(e) if isinstance(e, dict) else e for e in pos['lines']]}
         return out
 
     @staticmethod
@@ -8616,6 +9156,8 @@ class DataAdaptor:
                     self._check_dotplot_params(merged)
                 if record['kind'] == 'cnv_plot':
                     self._check_cnv_params(merged)
+                if record['kind'] == 'expression_trend':
+                    self._trend_params(merged)
                 if record['kind'] == 'enrichment_heatmap':
                     self._check_enrichment_order_params(merged)
                 if record['kind'] == 'embedding_panels':
@@ -8819,6 +9361,15 @@ class DataAdaptor:
             return out
         if kind == 'embedding_panels':
             return self._panels_figure_summary(record, params) | {'figure_id': figure_id, 'kind': kind}
+        if kind == 'expression_trend':
+            inp = record['inputs']
+            self._check_trend_inputs_present(inp['position'], params)
+            out = self.trend_data(inp['gene_sets'], inp['genes'], inp['position'], transform=inp.get('transform'),
+                                  cell_indices=self._figure_cells(inp),
+                                  **{k: params[k] for k in _TREND_PARAM_KEYS if k in params})
+            out['figure_id'] = figure_id
+            out['kind'] = kind
+            return out
         if kind == 'cnv_plot':
             from skopia import cnv as cnv_mod  # noqa: PLC0415
             from skopia.heatmap import level_order  # noqa: PLC0415

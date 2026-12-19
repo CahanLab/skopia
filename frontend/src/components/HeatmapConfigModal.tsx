@@ -31,6 +31,8 @@ import RestrictionPicker from './RestrictionPicker'
 import { type MarkerRestriction } from '../lib/markerSelection'
 import { fetchMarkerRuns, appendDataset, useObsSummaries, type MarkerRunSummary } from '../hooks/useData'
 import NumberInput from './NumberInput'
+import TrendConfigSection from './TrendConfigSection'
+import { TREND_DEFAULTS, defaultTrendPosition, geneSetScoringFor, trendNumericColumns, trendOptionsOf, trendPositionProblem, type TrendOptions } from '../lib/trends'
 
 const CATEGORY_NAMES: Record<GeneSetCategoryType, string> = {
   manual: 'Manual',
@@ -40,6 +42,7 @@ const CATEGORY_NAMES: Record<GeneSetCategoryType, string> = {
   spatial: 'Spatial',
   marker_genes: 'Marker Genes',
   line_association: 'Line Association',
+  template_match: 'Template Match',
   enrichment: 'Enrichment',
 }
 
@@ -103,7 +106,7 @@ export default function HeatmapConfigModal({ config, onApply, onCancel }: Props)
   const nonEmptySets = allGeneSets.filter((gs) => gs.genes.length > 0)
 
   // Initialize from existing config or defaults
-  const [plotType, setPlotType] = useState<'heatmap' | 'dotplot'>(config?.plotType ?? 'heatmap')
+  const [plotType, setPlotType] = useState<'heatmap' | 'dotplot' | 'trend'>(config?.plotType ?? 'heatmap')
   const [rowSource, setRowSource] = useState<'gene_sets' | 'markers'>(config?.markerSource ? 'markers' : 'gene_sets')
   const [selectedIds, setSelectedIds] = useState<Set<string>>(
     () => restoreSelectedIds(config?.selectedGeneSets ?? [], nonEmptySets)
@@ -126,6 +129,16 @@ export default function HeatmapConfigModal({ config, onApply, onCancel }: Props)
   const [nBins, setNBins] = useState(config?.nBins ?? cfgDefault(['heatmap', 'n_bins'], 300))
   const [keepCellSubset, setKeepCellSubset] = useState(true)
   const [dotplot, setDotplot] = useState<DotplotOptions>({ ...DEFAULT_DOTPLOT_OPTIONS, ...(config?.dotplot ?? {}) })
+  // The trend plot's axis and options; a new one starts on a drawn line when there is one.
+  const [trend, setTrend] = useState<TrendOptions>(() => trendOptionsOf(config ?? {}) ?? {
+    position: defaultTrendPosition(
+      drawnLines.map((l) => l.name),
+      trendNumericColumns(schema),
+      schema ? schema.obs_columns.filter((c) => schema.obs_dtypes[c] === 'category') : [],
+      schema?.embeddings ?? [],
+    ) ?? { source: 'obs', column: '' },
+    genes: [], params: { ...TREND_DEFAULTS },
+  })
   // The heatmap's own pick of groups (the dot plot keeps its in dotplot.groups).
   const [heatmapGroups, setHeatmapGroups] = useState<string[] | null>(config?.groups ?? null)
   // A dragged display order of every label (the picks hold only the ticked ones).
@@ -314,7 +327,7 @@ export default function HeatmapConfigModal({ config, onApply, onCancel }: Props)
 
   const needsCategory = cellOrdering === 'category' || cellOrdering === 'category_then_position' || cellOrdering === 'category_then_similarity'
   const needsLine = cellOrdering === 'line_position' || cellOrdering === 'line_distance' || cellOrdering === 'category_then_position'
-  const usingMarkers = rowSource === 'markers' && Boolean(markerKey)
+  const usingMarkers = plotType !== 'trend' && rowSource === 'markers' && Boolean(markerKey)
   // The cell groups the marker blocks follow, as the request will send them.
   const cellGroupPick = plotType === 'dotplot'
     ? cleanGroupPick(dotplot.groups, groupValues)
@@ -325,12 +338,15 @@ export default function HeatmapConfigModal({ config, onApply, onCancel }: Props)
     ? markerBlockOrder(markerRun.groups ?? [], markerOrder, markerRun.obs_column, plotColumn, cellGroupPick)
     : []
   const orderedSets = orderSelectedSets(nonEmptySets, selectedIds, setOrder)
-  const hasRows = usingMarkers || selectedIds.size > 0
+  const hasRows = usingMarkers || selectedIds.size > 0 || (plotType === 'trend' && trend.genes.length > 0)
+  const trendProblem = plotType === 'trend' ? trendPositionProblem(trend.position, drawnLines.map((l) => l.name)) : null
   // "none" leaves a pick empty until a group is ticked; nothing to draw then.
   const emptyGroupPick = plotType === 'dotplot'
     ? dotplot.groups !== null && dotplot.groups.length === 0
     : needsCategory && heatmapGroups !== null && heatmapGroups.length === 0
-  const canApply = hasRows && (plotType === 'heatmap' || Boolean(obsColumn)) && !emptyGroupPick
+  const canApply = plotType === 'trend'
+    ? hasRows && !trendProblem
+    : hasRows && (plotType === 'heatmap' || Boolean(obsColumn)) && !emptyGroupPick
   const collapsingGroups = groupColumnsFor({ cellOrdering, obsColumn, aggregateGeneSets, groupColumns })
 
   const handleApply = () => {
@@ -349,9 +365,10 @@ export default function HeatmapConfigModal({ config, onApply, onCancel }: Props)
         id: gs.id, name: groupLabel(gs, selected), genes: gs.genes,
         ...(gs.genesDown && gs.genesDown.length ? { genesDown: gs.genesDown } : {}),
       })),
-      geneSetScoring: scoring,
+      geneSetScoring: geneSetScoringFor(plotType, scoring, displayPreferences),
       plotType,
-      markerSource,
+      markerSource: plotType === 'trend' ? null : markerSource,
+      trend,
       dotplot: { ...dotplot, groups: cleanGroupPick(dotplot.groups, groupValues) },
       groups: cleanGroupPick(heatmapGroups, groupValues),
       cellOrdering,
@@ -399,6 +416,10 @@ export default function HeatmapConfigModal({ config, onApply, onCancel }: Props)
               <input type="radio" name="plotType" checked={plotType === 'dotplot'} onChange={() => setPlotType('dotplot')} disabled={categoricalColumns.length === 0} />
               <span>Dot plot</span>
             </label>
+            <label style={styles.radioRow} title="Expression on y against a cell position on x: along or across a drawn line, a pseudotime, an embedding dimension, or ordered groups such as stages">
+              <input type="radio" name="plotType" checked={plotType === 'trend'} onChange={() => setPlotType('trend')} data-plot-type-trend />
+              <span>Trend</span>
+            </label>
           </div>
         </div>
 
@@ -424,12 +445,12 @@ export default function HeatmapConfigModal({ config, onApply, onCancel }: Props)
               <span>Gene sets</span>
             </label>
             <label style={styles.radioRow} title="The top marker genes of each group from a stored marker run; top N and the filters select from the stored ranking without re-running the test">
-              <input type="radio" name="rowSource" checked={rowSource === 'markers'} onChange={() => setRowSource('markers')} />
-              <span>Top marker genes</span>
+              <input type="radio" name="rowSource" checked={rowSource === 'markers'} onChange={() => setRowSource('markers')} disabled={plotType === 'trend'} />
+              <span style={plotType === 'trend' ? { color: '#666' } : undefined}>Top marker genes</span>
             </label>
           </div>
 
-          {rowSource === 'markers' && (
+          {rowSource === 'markers' && plotType !== 'trend' && (
             <div style={styles.markerBox} data-marker-source>
               {markerRuns === null ? (
                 <div style={styles.hint}>Loading marker runs…</div>
@@ -563,7 +584,20 @@ export default function HeatmapConfigModal({ config, onApply, onCancel }: Props)
           )}
         </div>
 
-        {plotType === 'dotplot' ? (
+        {plotType === 'trend' ? (
+          <>
+            <TrendConfigSection
+              value={trend} onChange={setTrend}
+              lineNames={drawnLines.map((l) => l.name)}
+              labelColumns={categoricalColumns}
+              numericColumns={trendNumericColumns(schema)}
+              embeddings={schema?.embeddings ?? []}
+              embeddingDims={schema?.embedding_dims ?? {}}
+            />
+            {trendProblem && <div style={{ fontSize: '11px', color: '#e9a23b', marginBottom: '8px' }} data-trend-problem>{trendProblem}</div>}
+            <div style={{ ...styles.hint, marginBottom: '12px' }}>A set's score is computed as Display scores sets (Display, gene set scoring).</div>
+          </>
+        ) : plotType === 'dotplot' ? (
           <>
             {/* Group by */}
             <div style={styles.section}>
@@ -841,7 +875,7 @@ export default function HeatmapConfigModal({ config, onApply, onCancel }: Props)
             onClick={handleApply}
             disabled={!canApply}
           >
-            Generate {plotType === 'dotplot' ? 'Dot Plot' : 'Heatmap'}
+            Generate {plotType === 'dotplot' ? 'Dot Plot' : plotType === 'trend' ? 'Trend Plot' : 'Heatmap'}
           </button>
         </div>
       </div>

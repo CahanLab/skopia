@@ -19,6 +19,8 @@ import EnrichmentNetworkFigure from './figures/EnrichmentNetworkFigure'
 import CompositionBarplotFigure from './figures/CompositionBarplotFigure'
 import ExpressionHeatmapFigure, { heatmapLegendFor } from './figures/ExpressionHeatmapFigure'
 import { CnvHeatmapCanvas, CnvLinesPlot, cnvPlotLegendFor } from './figures/CnvPlotFigure'
+import { ExpressionTrendFigure } from './figures/ExpressionTrendFigure'
+import type { TrendData } from '../lib/trends'
 import ExpressionDotplotFigure from './figures/ExpressionDotplotFigure'
 import NewFigureModal from './figures/NewFigureModal'
 import NumberInput from './NumberInput'
@@ -101,6 +103,24 @@ function ParamInput({ field, value, onChange, dynamicOptions }: { field: ParamFi
           type="color" value={hexColor(value) ?? '#16213e'} onChange={(e) => onChange(e.target.value)} data-param={field.name}
           style={{ width: '48px', height: '24px', padding: 0, border: '1px solid #1a1a2e', borderRadius: '4px', backgroundColor: 'transparent', cursor: 'pointer' }}
         />
+      </>
+    )
+  }
+  if (field.type === 'columns') {
+    const lit = Array.isArray(value) ? value.map(String) : []
+    const toggle = (name: string) => onChange(lit.includes(name) ? lit.filter((c) => c !== name) : [...lit, name])
+    return (
+      <>
+        <label style={styles.label} title={field.help}>{field.label}{lit.length > 1 ? ` (${lit.join(' then ')})` : ''}</label>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }} data-param={field.name}>
+          {(dynamicOptions ?? []).map((name) => (
+            <button key={name} type="button" onClick={() => toggle(name)} title={lit.includes(name) ? `${name}: split ${lit.indexOf(name) + 1}` : name}
+              style={{ fontSize: '11px', padding: '2px 7px', borderRadius: '10px', cursor: 'pointer', border: '1px solid #0f3460',
+                background: lit.includes(name) ? '#4ecdc4' : '#0f1625', color: lit.includes(name) ? '#0f1625' : '#ccc' }}>
+              {name}
+            </button>
+          ))}
+        </div>
       </>
     )
   }
@@ -388,6 +408,8 @@ export default function FiguresView() {
       <PanelsFigureSummary data={data as PanelsSummaryData} title={title} onOpen={openInPanels} opening={opening} />
     ) : record.kind === 'expression_dotplot' ? (
       <ExpressionDotplotFigure ref={svgRef} data={data as ExpressionDotplotData} params={coerced} title={title} width={plotWidth} background={BG} />
+    ) : record.kind === 'expression_trend' ? (
+      <ExpressionTrendFigure ref={svgRef} data={data as TrendData} title={title} width={plotWidth} />
     ) : (
       <div>
         <div style={{ fontSize: '13px', color: '#eee', fontWeight: 600, marginBottom: '6px' }}>{title}</div>

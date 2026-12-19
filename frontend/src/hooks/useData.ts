@@ -1,6 +1,7 @@
 import { useEffect, useCallback, useState, useRef } from 'react'
 import type { OraResult, EnrichmentSummary, CachedLibrary, AnyEnrichmentResult, BatchCollection } from '../lib/enrichment'
 import type { FigureRecord, FigureSummary, FigureData, ExpressionDotplotData } from '../lib/figures'
+import type { TrendData, TemplateMatchResult } from '../lib/trends'
 import type { TextAnnotation } from '../lib/textAnnotations'
 import { mergePcaSubsetLists } from '../lib/pcaSubsets'
 import { useStore, newFigurePanel, DatasetSlot, Schema, EmbeddingData, ObsColumnData, DrawnLine, ExpressionData, BivariateExpressionData, DiffExpResult, LineAssociationResult, GeneMaskConfig, PCASubsetSummary, HighlightLayer, HighlightThresholdMode } from '../store'
@@ -2337,6 +2338,29 @@ export async function fetchDotplotData(body: Record<string, unknown>, slot?: Dat
   return fetchJson<ExpressionDotplotData>(appendDataset(`${API_BASE}/dotplot/data`, slot), {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   })
+}
+
+/** A trend plot's series: body from `lib/trends.trendRequest`. */
+export async function fetchTrendData(body: Record<string, unknown>, slot?: DatasetSlot): Promise<TrendData> {
+  return fetchJson<TrendData>(appendDataset(`${API_BASE}/trends/data`, slot), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+}
+
+/** Start a template match (a background task); `onTask` gets the id, for
+ *  Cancel. Resolves with the ranking, or throws 'cancelled' or the error. */
+export async function runTemplateMatch(
+  body: Record<string, unknown>, slot?: DatasetSlot,
+  onTask?: (taskId: string) => void, onProgress?: (status: TaskStatus) => void,
+): Promise<TemplateMatchResult> {
+  const { task_id } = await fetchJson<{ task_id: string }>(appendDataset(`${API_BASE}/trends/template_match`, slot), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+  onTask?.(task_id)
+  const status = await pollTask(task_id, slot, onProgress)
+  if (status.status === 'cancelled') throw new Error('cancelled')
+  if (status.status !== 'completed' || !status.result) throw new Error(status.error || 'Template matching failed')
+  return status.result as unknown as TemplateMatchResult
 }
 
 export async function runMarkerGenes(params: {

@@ -30,7 +30,7 @@ import NumberInput from './NumberInput'
 const API_BASE = '/api'
 const SELECTION_KEY = '__selection__'
 
-const CATEGORY_ORDER: GeneSetCategoryType[] = ['manual', 'gene_clusters', 'similar_genes', 'diff_exp', 'spatial', 'marker_genes', 'line_association', 'enrichment']
+const CATEGORY_ORDER: GeneSetCategoryType[] = ['manual', 'gene_clusters', 'similar_genes', 'diff_exp', 'spatial', 'marker_genes', 'line_association', 'template_match', 'enrichment']
 
 interface Source {
   key: string

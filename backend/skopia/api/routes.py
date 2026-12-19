@@ -17,6 +17,7 @@ from skopia.adaptor import DataAdaptor, combine_datasets, describe_combine_colum
 from skopia.browse import BROWSE_KINDS
 from skopia.task_manager import task_manager
 from skopia import config as user_config
+from skopia import trends
 from skopia import gene_set_store
 from skopia import gene_set_library
 from skopia import gene_set_sources
@@ -2361,6 +2362,104 @@ def test_multi_line_association(request: MultiLineAssociationRequest, dataset: s
         return {"task_id": task_id, "status": "running"}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+class TrendRow(BaseModel):
+    """A Gene Panel set drawn in a trend plot."""
+    name: str
+    genes: list[str]
+    genes_down: list[str] | None = None
+
+
+_TD = trends.DEFAULTS
+
+
+class TrendDataRequest(BaseModel):
+    """A trend plot: expression on y, a chosen position on x (trends.py).
+
+    ``position`` is a dict the adaptor checks (``trend_position_spec``): typing
+    it here would narrow what the adaptor accepts. The params default to
+    ``trends.DEFAULTS``, as config.yaml's figures.expression_trend does."""
+    gene_sets: list[TrendRow] = []
+    genes: list[str] = []
+    position: dict[str, Any]
+    transform: str | None = None
+    cell_indices: list[int] | None = None
+    binning: str = _TD['binning']
+    n_points: int = _TD['n_points']
+    window_fraction: float = _TD['window_fraction']
+    n_bins: int = _TD['n_bins']
+    bin_spacing: str = _TD['bin_spacing']
+    min_cells: int = _TD['min_cells']
+    split_by: list[str] | None = _TD['split_by']
+    set_values: str = _TD['set_values']
+    layout: str = _TD['layout']
+    y_scale: str = _TD['y_scale']
+    band: str = _TD['band']
+    show_cells: bool = _TD['show_cells']
+    background: str = _TD['background']
+    gene_set_scoring_method: str = _TD['gene_set_scoring_method']
+    gene_set_per_gene_norm: str = _TD['gene_set_per_gene_norm']
+    gene_set_per_gene_clip: float = _TD['gene_set_per_gene_clip']
+    gene_set_aggregation: str = _TD['gene_set_aggregation']
+
+
+@router.post("/trends/data")
+def trend_data(request: TrendDataRequest, dataset: str | None = Query(None)):
+    """The trend plot's table: one series per split and row, a value per point."""
+    adaptor = get_adaptor(dataset)
+    try:
+        return adaptor.trend_data(
+            [r.model_dump(exclude_none=True) for r in request.gene_sets], request.genes, request.position,
+            transform=request.transform, cell_indices=request.cell_indices,
+            **{k: getattr(request, k) for k in trends.PARAM_KEYS})
+    except HTTPException:
+        raise
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+class TemplateMatchRequest(BaseModel):
+    """Genes that follow a template along a trend plot's axis (a background task).
+
+    The axis fields are the plot's (``TrendDataRequest``); ``template`` is
+    ``{x, y}`` control points over a continuous axis or ``{labels, y}`` over
+    a groups axis."""
+    position: dict[str, Any]
+    template: dict[str, Any]
+    gene_subset: str | list[str] | dict[str, Any] | None = None
+    transform: str | None = None
+    cell_indices: list[int] | None = None
+    binning: str = _TD['binning']
+    n_points: int = _TD['n_points']
+    window_fraction: float = _TD['window_fraction']
+    n_bins: int = _TD['n_bins']
+    bin_spacing: str = _TD['bin_spacing']
+    min_cells: int = _TD['min_cells']
+    method: str = 'pearson'
+    direction: str = 'similar'
+    max_q: float | None = 0.05
+    top_n: int = 100
+    min_cells_expressing: int = 10
+
+
+@router.post("/trends/template_match", status_code=202)
+def template_match(request: TemplateMatchRequest, dataset: str | None = Query(None)):
+    """Rank genes by how closely they follow the template (cancellable background task)."""
+    adaptor = get_adaptor(dataset)
+    try:
+        compute_fn, apply_fn = adaptor.prepare_template_match(
+            request.position, request.template, **request.model_dump(exclude={'position', 'template'}))
+        task_id = task_manager.submit(compute_fn, apply_fn)
+        return {"task_id": task_id, "status": "running"}
+    except HTTPException:
+        raise
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
 
 
 class CreateLineEmbeddingRequest(BaseModel):
