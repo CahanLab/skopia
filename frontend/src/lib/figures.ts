@@ -4,6 +4,7 @@
 
 import { markerParams, type MarkerSource, type DotplotOptions, DEFAULT_DOTPLOT_OPTIONS, restrictionWire, geneSetGroupWire } from './markerSelection'
 import { DEFAULT_GENE_SET_SCORING, scoringParams, type GeneSetScoring } from './geneSetScoring'
+import type { TrendData } from './trends'
 
 export type FigureKind = 'enrichment_heatmap' | 'enrichment_network' | 'composition_barplot' | 'expression_heatmap' | 'cnv_plot' | 'expression_dotplot' | 'embedding_panels' | 'expression_trend'
 
@@ -179,7 +180,7 @@ export interface PanelsSummaryData {
   note: string | null
 }
 
-export type FigureData = (EnrichmentHeatmapData | EnrichmentNetworkData | CrosstabData | ExpressionHeatmapData | CnvPlotData | ExpressionDotplotData | PanelsSummaryData) & FigureDataTag
+export type FigureData = (EnrichmentHeatmapData | EnrichmentNetworkData | CrosstabData | ExpressionHeatmapData | CnvPlotData | ExpressionDotplotData | PanelsSummaryData | TrendData) & FigureDataTag
 
 export interface BarplotConfigLike {
   columnA: string

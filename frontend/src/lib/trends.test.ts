@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  TREND_DEFAULTS, trendRequest, trendPanels, templatePreset, templateFromLine, interpolate, templateForAxis,
+  TREND_DEFAULTS, trendRequest, trendPanels, templatePreset, templateFromLine, interpolate, templateForAxis, niceTicks, finiteRuns,
   type TrendData, type TrendOptions,
 } from './trends'
 import type { HeatmapConfig } from '../store'
@@ -175,5 +175,40 @@ describe('templateForAxis and templateFromLine', () => {
   it('on a groups axis every label gets a value: a gap is read between its neighbors', () => {
     const data = base({ x: { kind: 'groups', label: 'stage', points: ['a', 'b', 'c'].map((label) => ({ x: null, lo: null, hi: null, label, n_cells: 20 })) } })
     expect(templateFromLine(data, { values: [0.2, null, 0.8] })).toEqual({ labels: ['a', 'b', 'c'], y: [0.2, 0.5, 0.8] })
+  })
+})
+
+describe('niceTicks', () => {
+  it('gives round values inside the range', () => {
+    expect(niceTicks(0, 1, 5)).toEqual([0, 0.2, 0.4, 0.6, 0.8, 1])
+    expect(niceTicks(3, 97, 5)).toEqual([20, 40, 60, 80])
+    const t = niceTicks(-0.37, 2.4, 5)
+    expect(t[0]).toBeGreaterThanOrEqual(-0.37)
+    expect(t[t.length - 1]).toBeLessThanOrEqual(2.4)
+  })
+  it('a zero-width range is one tick', () => {
+    expect(niceTicks(2, 2, 5)).toEqual([2])
+  })
+})
+
+describe('finiteRuns', () => {
+  it('splits a line at its gaps', () => {
+    expect(finiteRuns([1, 2, null, 4, null, null, 7, 8])).toEqual([[0, 1], [3], [6, 7]])
+    expect(finiteRuns([null, null])).toEqual([])
+  })
+})
+
+describe('legend labels', () => {
+  it('a set\'s members colored by row share the set\'s entry; colored apart, each is its own', () => {
+    const many = trendPanels(base({
+      rows: [{ name: 'S', kind: 'set', genes: ['a', 'b'] }, { name: 'Sox2', kind: 'gene', genes: ['Sox2'] }],
+      series: [s(0, 'member', 'a'), s(0, 'member', 'b'), s(0, 'score', null), s(1, 'gene', 'Sox2')],
+    }))[0].lines
+    expect(many.map((l) => l.legend)).toEqual(['S', 'S', 'S', 'Sox2'])
+    const lone = trendPanels(base({
+      rows: [{ name: 'S', kind: 'set', genes: ['a', 'b'] }],
+      series: [s(0, 'member', 'a'), s(0, 'member', 'b'), s(0, 'score', null)],
+    }))[0].lines
+    expect(lone.map((l) => l.legend)).toEqual(['a', 'b', 'S (score)'])
   })
 })

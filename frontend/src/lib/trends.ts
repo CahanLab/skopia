@@ -162,6 +162,8 @@ export const TREND_PALETTE = [
 export interface TrendLine {
   key: string
   label: string
+  /** The legend entry: a set's members colored by row share the set's. */
+  legend: string
   color: string
   width: number
   opacity: number
@@ -189,8 +191,8 @@ export function trendPanels(data: TrendData, ink = '#e0e0e0'): TrendPanel[] {
     const level = data.splits[i]?.levels[0]
     return (data.split_by.length === 1 && level != null && data.split_colors?.[level]) || pick(i)
   }
-  const line = (sr: TrendSeries, color: string, label: string): TrendLine => ({
-    key: `${sr.row}:${sr.role}:${sr.gene ?? ''}:${sr.split}`, label, color,
+  const line = (sr: TrendSeries, color: string, label: string, legend = label): TrendLine => ({
+    key: `${sr.row}:${sr.role}:${sr.gene ?? ''}:${sr.split}`, label, legend, color,
     width: sr.role === 'member' ? 1 : sr.role === 'score' ? 2.5 : 2,
     opacity: sr.role === 'member' ? 0.45 : 1,
     values: sr.values, lo: sr.lo, hi: sr.hi, cells: sr.cells, series: sr,
@@ -204,7 +206,7 @@ export function trendPanels(data: TrendData, ink = '#e0e0e0'): TrendPanel[] {
     let member = 0
     return series.map((sr) => {
       if (lone) return line(sr, sr.role === 'score' ? ink : pick(member++), rowLabel(sr))
-      return line(sr, pick(sr.row), rowLabel(sr))
+      return line(sr, pick(sr.row), rowLabel(sr), data.rows[sr.row].name)
     })
   }
 
@@ -293,4 +295,30 @@ export function templateFromLine(data: Pick<TrendData, 'x'>, line: Pick<TrendLin
     }
   }
   return { x: keep.map((i) => data.x.points[i].x as number), y: keep.map((i) => line.values[i] as number) }
+}
+
+/** About `count` round tick values inside [lo, hi]. */
+export function niceTicks(lo: number, hi: number, count: number): number[] {
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return []
+  if (hi - lo <= 0) return [lo]
+  const raw = (hi - lo) / Math.max(1, count)
+  const mag = 10 ** Math.floor(Math.log10(raw))
+  const step = ([1, 2, 2.5, 5, 10].find((m) => m * mag >= raw) ?? 10) * mag
+  const out: number[] = []
+  for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + step * 1e-9; v += step) {
+    out.push(Number((Math.abs(v) < step * 1e-9 ? 0 : v).toPrecision(12)))
+  }
+  return out
+}
+
+/** The index runs of a line between its gaps (null or non-finite values). */
+export function finiteRuns(values: (number | null)[]): number[][] {
+  const runs: number[][] = []
+  let cur: number[] = []
+  values.forEach((v, i) => {
+    if (v != null && Number.isFinite(v)) cur.push(i)
+    else if (cur.length) { runs.push(cur); cur = [] }
+  })
+  if (cur.length) runs.push(cur)
+  return runs
 }

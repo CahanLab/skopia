@@ -19,6 +19,8 @@ import EnrichmentNetworkFigure from './figures/EnrichmentNetworkFigure'
 import CompositionBarplotFigure from './figures/CompositionBarplotFigure'
 import ExpressionHeatmapFigure, { heatmapLegendFor } from './figures/ExpressionHeatmapFigure'
 import { CnvHeatmapCanvas, CnvLinesPlot, cnvPlotLegendFor } from './figures/CnvPlotFigure'
+import { ExpressionTrendFigure } from './figures/ExpressionTrendFigure'
+import type { TrendData } from '../lib/trends'
 import ExpressionDotplotFigure from './figures/ExpressionDotplotFigure'
 import NewFigureModal from './figures/NewFigureModal'
 import NumberInput from './NumberInput'
@@ -406,6 +408,8 @@ export default function FiguresView() {
       <PanelsFigureSummary data={data as PanelsSummaryData} title={title} onOpen={openInPanels} opening={opening} />
     ) : record.kind === 'expression_dotplot' ? (
       <ExpressionDotplotFigure ref={svgRef} data={data as ExpressionDotplotData} params={coerced} title={title} width={plotWidth} background={BG} />
+    ) : record.kind === 'expression_trend' ? (
+      <ExpressionTrendFigure ref={svgRef} data={data as TrendData} title={title} width={plotWidth} />
     ) : (
       <div>
         <div style={{ fontSize: '13px', color: '#eee', fontWeight: 600, marginBottom: '6px' }}>{title}</div>
