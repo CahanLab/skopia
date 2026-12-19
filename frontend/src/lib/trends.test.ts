@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   TREND_DEFAULTS, trendRequest, trendPanels, templatePreset, templateFromLine, interpolate, templateForAxis, niceTicks, finiteRuns,
   parseGenes, defaultTrendPosition, trendPositionProblem,
+  templateMatchRequest, templateAtPoints, shapeFromLine, templateMatchCsv,
   type TrendData, type TrendOptions,
 } from './trends'
 import type { HeatmapConfig } from '../store'
@@ -232,5 +233,47 @@ describe('the settings helpers', () => {
     expect(trendPositionProblem({ source: 'line', lines: [{ name: 'L1' }], measure: 'position' }, ['L1'])).toBeNull()
     expect(trendPositionProblem({ source: 'groups', column: 'stage', groups: [] }, [])).toMatch(/group/)
     expect(trendPositionProblem({ source: 'obs', column: '' }, [])).toMatch(/column/)
+  })
+})
+
+describe('template matching helpers', () => {
+  const axis = base({ x: { kind: 'continuous', label: 'dpt', points: [2, 4, 6].map((x) => ({ x, lo: x - 1, hi: x + 1, label: null, n_cells: 20 })) } })
+  it('templateMatchRequest sends the plot\'s axis and cells, the shape mapped onto the axis, and the options', () => {
+    const t = trend({ params: { ...TREND_DEFAULTS, binning: 'bins', n_bins: 12, split_by: ['stage'], layout: 'by_row' } })
+    const body = templateMatchRequest(config(t), [1, 2], (n) => (n === 'L1' ? [7] : undefined), 'log1p', axis,
+      { x: [0, 0.5, 1], y: [0, 1, 0] },
+      { geneSubset: ['g1'], method: 'spearman', direction: 'both', maxQ: null, topN: 50, minCellsExpressing: 5 })
+    expect(body.template).toEqual({ x: [2, 4, 6], y: [0, 1, 0] })
+    expect(body.position).toEqual({
+      source: 'line', measure: 'position',
+      lines: [{ name: 'L1', reversed: false, cell_indices: [7] }, { name: 'L2', reversed: true, cell_indices: null }],
+    })
+    expect(body).toMatchObject({
+      cell_indices: [1, 2], transform: 'log1p', gene_subset: ['g1'], binning: 'bins', n_bins: 12, n_points: 50,
+      window_fraction: 0.1, bin_spacing: 'width', min_cells: 10,
+      method: 'spearman', direction: 'both', max_q: null, top_n: 50, min_cells_expressing: 5,
+    })
+    expect(body).not.toHaveProperty('split_by')                 // the match pools the splits
+    expect(body).not.toHaveProperty('layout')
+  })
+  it('templateAtPoints is the template at each plotted point, for the overlay', () => {
+    expect(templateAtPoints(axis, { x: [0, 0.5, 1], y: [0, 1, 0] })).toEqual([0, 1, 0])
+    expect(templateAtPoints(axis, { x: [0, 1], y: [0, 1] })).toEqual([0, 0.5, 1])
+  })
+  it('shapeFromLine resamples a plotted line onto the editor\'s control points, scaled 0..1', () => {
+    expect(shapeFromLine(axis, { values: [10, 30, 20] }, 5)).toEqual({ x: [0, 0.25, 0.5, 0.75, 1], y: [0, 0.5, 1, 0.75, 0.5] })
+    const groups = base({ x: { kind: 'groups', label: 'stage', points: ['a', 'b', 'c'].map((label) => ({ x: null, lo: null, hi: null, label, n_cells: 20 })) } })
+    expect(shapeFromLine(groups, { values: [4, null, 2] }, 7)).toEqual({ x: [0, 0.5, 1], y: [1, 0.5, 0] })
+  })
+  it('templateMatchCsv writes one row per gene, a blank for what was not computed', () => {
+    const csv = templateMatchCsv({
+      x_label: 'dpt', x_kind: 'continuous', method: 'pearson', direction: 'similar',
+      genes: [{ gene: 'Sox2', r: 0.91, z: 5.2, p: 1e-7, q: 2e-6, mean: 1.5, pct: 0.4, peak_x: 3.5, peak_label: null, profile: [] },
+        { gene: 'Pax6', r: 0.8, z: null, p: null, q: null, mean: 0.2, pct: 0.1, peak_x: null, peak_label: null, profile: [] }],
+    })
+    const lines = csv.trim().split('\n')
+    expect(lines[0]).toBe('gene,r,z,p,q,mean,pct_expressing,peak_dpt')
+    expect(lines[1]).toBe('Sox2,0.91,5.2,1e-7,0.000002,1.5,0.4,3.5')
+    expect(lines[2]).toBe('Pax6,0.8,,,,0.2,0.1,')
   })
 })

@@ -21,8 +21,9 @@ import HeatmapConfigModal from './HeatmapConfigModal'
 import ExpressionHeatmapFigure from './figures/ExpressionHeatmapFigure'
 import ExpressionDotplotFigure from './figures/ExpressionDotplotFigure'
 import { ExpressionTrendFigure } from './figures/ExpressionTrendFigure'
+import TemplateMatchPanel from './TemplateMatchPanel'
 import type { ExpressionHeatmapData as HeatmapData, ExpressionDotplotData } from '../lib/figures'
-import { trendRequest, type TrendData } from '../lib/trends'
+import { trendOptionsOf, trendRequest, type TrendData, type TrendLine } from '../lib/trends'
 
 // ---------------------------------------------------------------------------
 // HeatmapView (main component)
@@ -92,6 +93,9 @@ export default function HeatmapView() {
   const [data, setData] = useState<HeatmapData | null>(null)
   const [dotData, setDotData] = useState<ExpressionDotplotData | null>(null)
   const [trendData, setTrendData] = useState<TrendData | null>(null)
+  // Template matching under a trend plot: its dashed overlay, and a clicked line to start from.
+  const [templateOverlay, setTemplateOverlay] = useState<number[] | null>(null)
+  const [templateSeed, setTemplateSeed] = useState<{ line: TrendLine; nonce: number } | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const plotRef = useRef<HTMLDivElement>(null)
@@ -227,7 +231,9 @@ export default function HeatmapView() {
   const isDotplot = heatmapConfig.plotType === 'dotplot'
   const isTrend = heatmapConfig.plotType === 'trend'
 
-  if (loading) {
+  // A trend plot stays up while it reloads, so the template panel under it
+  // keeps its results when "Plot ticked" changes the rows.
+  if (loading && !(isTrend && trendData)) {
     return (
       <div style={hmStyles.centered}>
         <div style={{ color: '#aaa', fontSize: '14px' }}>Computing {isDotplot ? 'dot plot' : isTrend ? 'trend plot' : 'heatmap'}...</div>
@@ -321,7 +327,20 @@ export default function HeatmapView() {
 
       {isTrend && trendData ? (
         <div ref={plotRef} style={hmStyles.svgContainer} data-trend-view>
-          <ExpressionTrendFigure data={trendData} width={plotWidth} />
+          {loading && <div style={{ color: '#aaa', fontSize: '12px', padding: '4px 0' }}>Updating…</div>}
+          <ExpressionTrendFigure
+            data={trendData} width={plotWidth} template={templateOverlay}
+            onLineClick={(line) => setTemplateSeed({ line, nonce: Date.now() })}
+          />
+          <TemplateMatchPanel
+            data={trendData} config={heatmapConfig} cells={drawnCells} lineCells={lineCells}
+            transform={displayPreferences.expressionTransform === 'log1p' ? 'log1p' : null}
+            width={plotWidth} seed={templateSeed} onTemplate={setTemplateOverlay} onGeneClick={handleGeneClick}
+            onPlotGenes={(genes) => {
+              const t = trendOptionsOf(heatmapConfig)
+              if (t) setHeatmapConfig({ ...heatmapConfig, trend: { ...t, genes } })
+            }}
+          />
         </div>
       ) : isDotplot && dotData ? (
         <div ref={plotRef} style={hmStyles.svgContainer}>

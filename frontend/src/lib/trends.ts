@@ -357,3 +357,79 @@ export function trendPositionProblem(position: TrendPosition | null, lineNames: 
   if (position.source === 'groups' && position.groups && position.groups.length === 0) return 'Tick at least one group'
   return null
 }
+
+export interface TemplateMatchOptions {
+  geneSubset: unknown
+  method: 'pearson' | 'spearman'
+  direction: 'similar' | 'opposite' | 'both'
+  maxQ: number | null
+  topN: number
+  minCellsExpressing: number
+}
+
+/** The body of `POST /api/trends/template_match`: the plot's axis, cells and
+ *  points (its split is not used: the match pools every plotted cell), the
+ *  editor's 0..1 shape stretched over this axis, and the options. */
+export function templateMatchRequest(
+  config: HeatmapConfig, cells: number[] | null, lineCells: (name: string) => number[] | undefined,
+  transform: 'log1p' | null, data: Pick<TrendData, 'x'>, shape: { x: number[]; y: number[] }, opts: TemplateMatchOptions,
+) {
+  const t = trendOptionsOf(config)
+  if (!t) throw new Error('This configuration has no trend options')
+  const p = t.params
+  return {
+    position: positionWire(t.position, lineCells),
+    template: templateForAxis(data, shape),
+    gene_subset: opts.geneSubset ?? null,
+    transform,
+    cell_indices: cells,
+    binning: p.binning, n_points: p.n_points, window_fraction: p.window_fraction, n_bins: p.n_bins,
+    bin_spacing: p.bin_spacing, min_cells: p.min_cells,
+    method: opts.method, direction: opts.direction, max_q: opts.maxQ, top_n: opts.topN,
+    min_cells_expressing: opts.minCellsExpressing,
+  }
+}
+
+/** The template at each plotted point (the dashed overlay). */
+export function templateAtPoints(data: Pick<TrendData, 'x'>, shape: { x: number[]; y: number[] }): number[] {
+  const t = templateForAxis(data, shape)
+  if ('labels' in t) return t.y
+  return data.x.points.map((p) => interpolate(t.x, t.y, p.x ?? 0))
+}
+
+const minmax01 = (ys: number[]) => {
+  let lo = Infinity, hi = -Infinity
+  for (const v of ys) { if (v < lo) lo = v; if (v > hi) hi = v }
+  return ys.map((v) => (hi > lo ? Math.round(((v - lo) / (hi - lo)) * 1000) / 1000 : 0.5))
+}
+
+/** A plotted line as the editor's shape: read at `n` evenly spaced control
+ *  points over a continuous axis (one per label on a groups axis), scaled
+ *  0..1 so it sits in the editor. */
+export function shapeFromLine(data: Pick<TrendData, 'x'>, line: Pick<TrendLine, 'values'>, n: number): { x: number[]; y: number[] } {
+  const t = templateFromLine(data, line)
+  if ('labels' in t) {
+    const k = t.labels.length
+    return { x: t.labels.map((_, i) => (k > 1 ? i / (k - 1) : 0)), y: minmax01(t.y) }
+  }
+  const xs = data.x.points.map((p) => p.x).filter((v): v is number => v != null)
+  let lo = Infinity, hi = -Infinity
+  for (const v of xs) { if (v < lo) lo = v; if (v > hi) hi = v }
+  const count = Math.max(2, n)
+  const x = Array.from({ length: count }, (_, i) => i / (count - 1))
+  if (!t.x.length) return { x, y: x.map(() => 0.5) }
+  return { x, y: minmax01(x.map((v) => interpolate(t.x, t.y, lo + v * (hi - lo)))) }
+}
+
+const csvCell = (v: unknown) => {
+  if (v == null) return ''
+  const s = String(v)
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+}
+
+/** The ranking as CSV: one row per gene listed. */
+export function templateMatchCsv(result: Pick<TemplateMatchResult, 'genes' | 'x_label' | 'x_kind' | 'method' | 'direction'>): string {
+  const head = ['gene', 'r', 'z', 'p', 'q', 'mean', 'pct_expressing', `peak_${result.x_label}`]
+  const rows = result.genes.map((g) => [g.gene, g.r, g.z, g.p, g.q, g.mean, g.pct, result.x_kind === 'groups' ? g.peak_label : g.peak_x])
+  return [head, ...rows].map((r) => r.map(csvCell).join(',')).join('\n') + '\n'
+}
