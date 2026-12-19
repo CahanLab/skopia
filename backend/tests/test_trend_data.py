@@ -253,3 +253,60 @@ def test_unknown_column_is_a_400(monkeypatch):
     c = _install(monkeypatch, _adaptor())
     r = c.post('/api/trends/data', json={'genes': ['up'], 'position': {'source': 'obs', 'column': 'nope'}})
     assert r.status_code == 400
+
+
+def _subset_line_adaptor():
+    ad = _adata()
+    sub = ad.obsm['X_umap'].copy()
+    sub[:200] = np.nan                    # cells are sorted by x: the first half (x < 5) is outside
+    ad.obsm['X_umap_sub'] = sub
+    a = DataAdaptor('x.h5ad', adata=ad)
+    a.set_lines([{'name': 'S', 'embeddingName': 'X_umap_sub', 'points': [[0, 0], [10, 0]], 'dimX': 0, 'dimY': 1}])
+    return a
+
+
+def test_cells_without_coordinates_on_the_lines_embedding_are_left_out_and_counted():
+    out = _subset_line_adaptor().trend_data([], ['up'], {'source': 'line', 'lines': [{'name': 'S'}],
+                                                         'measure': 'position'}, y_scale='values')
+    assert out['n_cells'] == 200
+    assert any('200 cells have no coordinates in X_umap_sub' in n for n in out['notes'])
+    v = _values(out)
+    assert np.nanmin(v) >= 5 and np.all(np.diff(v[np.isfinite(v)]) > 0)
+
+
+def test_association_projection_keeps_its_output_for_cells_without_coordinates():
+    a = _subset_line_adaptor()
+    pos, dist = a._project_cells_onto_line([[0, 0], [10, 0]], a.adata.obsm['X_umap_sub'])
+    assert (pos[:200] == 0).all() and np.isinf(dist[:200]).all()
+    assert np.isfinite(pos[200:]).all()
+
+
+def test_pooled_lines_sharing_cells_report_distinct_cells():
+    a = _adaptor()
+    a.set_lines([*a._drawn_lines, {'name': 'L1b', 'embeddingName': 'X_umap', 'points': [[0, 0], [10, 0]],
+                                   'dimX': 0, 'dimY': 1}])
+    out = a.trend_data([], ['up'], {'source': 'line', 'measure': 'position',
+                                    'lines': [{'name': 'L1'}, {'name': 'L1b'}]})
+    assert out['n_cells'] == N
+
+
+def test_lines_left_with_no_cells_are_named():
+    # Plan Review Focus 1: a 400 naming the lines when none has a cell, and
+    # a note for one empty line among several (review finding 8).
+    a = _adaptor()
+    both_empty = {'source': 'line', 'measure': 'position',
+                  'lines': [{'name': 'L1', 'cell_indices': [0, 1, 2]}, {'name': 'L2', 'cell_indices': [3, 4]}]}
+    with pytest.raises(ValueError, match='L1, L2'):
+        a.trend_data([], ['up'], both_empty, cell_indices=list(range(100, 200)))
+    one_empty = {'source': 'line', 'measure': 'position',
+                 'lines': [{'name': 'L1'}, {'name': 'L2', 'cell_indices': [3, 4]}]}
+    out = a.trend_data([], ['up'], one_empty, cell_indices=list(range(100, 200)))
+    assert out['n_cells'] == 100
+    assert any(n.startswith('Line L2 has no cells to plot') for n in out['notes'])
+
+
+def test_a_line_whose_cells_all_lack_coordinates_counts_as_empty():
+    a = _subset_line_adaptor()
+    pos = {'source': 'line', 'measure': 'position', 'lines': [{'name': 'S', 'cell_indices': list(range(50))}]}
+    with pytest.raises(ValueError, match='No cells to plot on S'):
+        a.trend_data([], ['up'], pos)

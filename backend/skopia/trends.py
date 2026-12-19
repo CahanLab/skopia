@@ -25,7 +25,9 @@ def project_onto_polyline(points: np.ndarray, coords: np.ndarray,
     distance with a sign. For an open line the left side of the direction of
     drawing is positive; for a closed shape outside is positive and inside
     negative. A closed shape is closed here (its last point joined to its
-    first) whether or not the drawing repeats the first point.
+    first) whether or not the drawing repeats the first point. A cell with
+    no coordinates (a subset embedding is NaN outside its subset) gets NaN
+    for all three: it is on no part of the line, not at its start.
 
     A loop over segments, vectorised over cells: the adaptor's earlier loop
     over cells and segments took seconds on tens of thousands of cells. Ties
@@ -36,6 +38,12 @@ def project_onto_polyline(points: np.ndarray, coords: np.ndarray,
     n = len(xy)
     if len(pts) < 2:
         return np.zeros(n), np.full(n, np.nan), np.full(n, np.nan)
+    ok = np.isfinite(xy).all(axis=1)
+    if not ok.all():
+        pos, dist, signed = np.full(n, np.nan), np.full(n, np.nan), np.full(n, np.nan)
+        if ok.any():
+            pos[ok], dist[ok], signed[ok] = project_onto_polyline(pts, xy[ok], closed=closed)
+        return pos, dist, signed
     if closed and not np.allclose(pts[0], pts[-1]):
         pts = np.vstack([pts, pts[:1]])
     seg = np.sqrt(np.sum(np.diff(pts, axis=0) ** 2, axis=1))
@@ -267,6 +275,8 @@ def template_at(template: dict, points: Points) -> np.ndarray:
         if missing:
             raise ValueError(f"The template has no value for {', '.join(repr(m) for m in missing)}")
         out = np.array([value[lab] for lab in points.labels], dtype=np.float64)
+        if not np.all(np.isfinite(out)):
+            raise ValueError('template values must be finite numbers, one for every plotted label')
     else:
         xs = np.asarray(template.get('x') or [], dtype=np.float64)
         if len(xs) != len(y) or len(xs) < 2:

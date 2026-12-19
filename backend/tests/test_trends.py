@@ -286,3 +286,29 @@ def test_window_points_hold_at_least_min_size_cells():
     assert np.all(pts.n_cells == 10)
     whole = trends.window_points(np.arange(5.0), n_points=10, fraction=0.1, min_size=10)
     assert whole.n_cells.tolist() == [5]                  # never more than every cell
+
+
+def test_cells_without_coordinates_have_no_position():
+    # A subset embedding is NaN outside the subset; such a cell is on no
+    # part of the line, not at its start (review finding 1).
+    import warnings
+    coords = np.array([[1.0, 0.5], [np.nan, np.nan], [3.0, -0.5], [np.nan, 2.0]])
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        pos, dist, signed = trends.project_onto_polyline(np.array([[0, 0], [4, 0]]), coords)
+        _, _, closed_signed = trends.project_onto_polyline(np.array([[0, 0], [4, 0], [4, 4], [0, 4]]), coords,
+                                                            closed=True)
+    for arr in (pos, dist, signed, closed_signed):
+        assert np.isnan(arr[[1, 3]]).all()
+    np.testing.assert_allclose(pos[[0, 2]], [0.25, 0.75])
+    np.testing.assert_allclose(dist[[0, 2]], [0.5, 0.5])
+
+
+def test_a_labels_template_with_a_missing_value_is_refused():
+    # A null y over labels became NaN in the task result, which the task
+    # poll then failed to serialize (review finding 5).
+    g = trends.group_points(np.array(['a', 'b', 'c', 'a']), ['a', 'b', 'c'])
+    with pytest.raises(ValueError, match='finite'):
+        trends.template_at({'labels': ['a', 'b', 'c'], 'y': [0, None, 1]}, g)
+    with pytest.raises(ValueError, match='finite'):
+        trends.template_at({'labels': ['a', 'b', 'c'], 'y': [0, float('inf'), 1]}, g)

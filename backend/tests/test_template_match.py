@@ -129,3 +129,22 @@ def test_route_refuses_a_flat_template(monkeypatch):
     c = _install(monkeypatch, _adaptor())
     r = c.post('/api/trends/template_match', json={'position': LINE, 'template': {'x': [0, 1], 'y': [0, 0]}})
     assert r.status_code == 400 and 'flat' in r.json()['detail']
+
+
+def test_pooled_lines_sharing_cells_count_each_cell_once_in_the_test():
+    # Two lines over the same cells make every cell two rows; as rows the
+    # permutation counted each cell twice and z grew by about sqrt(2)
+    # (review finding 2). Bins of equal width keep both copies together, so
+    # the pooled test must equal the single line's.
+    a = _adaptor()
+    a.set_lines([*a._drawn_lines, {'name': 'L1b', 'embeddingName': 'X_umap', 'points': [[0, 0], [10, 0]],
+                                   'dimX': 0, 'dimY': 1}])
+    kw = {'binning': 'bins', 'n_bins': 12, 'max_q': None, 'top_n': 40}
+    single = _run(a, **kw)
+    pooled = _run(a, position={'source': 'line', 'measure': 'position',
+                               'lines': [{'name': 'L1'}, {'name': 'L1b'}]}, **kw)
+    assert pooled['n_cells'] == single['n_cells'] == N
+    zs = {g['gene']: g['z'] for g in single['genes']}
+    for g in pooled['genes']:
+        assert g['z'] == pytest.approx(zs[g['gene']], rel=1e-9)
+        assert g['r'] == pytest.approx(next(s['r'] for s in single['genes'] if s['gene'] == g['gene']), rel=1e-9)

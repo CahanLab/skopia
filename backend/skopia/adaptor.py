@@ -4538,6 +4538,12 @@ class DataAdaptor:
         from skopia.trends import project_onto_polyline  # noqa: PLC0415
 
         positions, distances, _ = project_onto_polyline(np.asarray(line_points), embedding_coords)
+        if len(line_points) >= 2:
+            # Line association keeps what its own loop gave a cell with no
+            # coordinates: position 0, distance inf.
+            ok = np.isfinite(np.asarray(embedding_coords, dtype=np.float64)).all(axis=1)
+            positions = np.where(ok, positions, 0.0)
+            distances = np.where(ok, distances, np.inf)
         return positions, distances
 
     def compute_line_projections(self) -> dict[str, dict[str, np.ndarray]]:
@@ -5608,15 +5614,22 @@ class DataAdaptor:
             allowed[cells] = True
             measure = spec['measure']
             known = {line.get('name'): line for line in self._drawn_lines}
-            rows, xs = [], []
+            rows, xs, notes, empty = [], [], [], []
             for entry in spec['lines']:
                 line = known[entry['name']]
+                coords = self._line_view_coords(line)
                 pos, dist, signed = trends.project_onto_polyline(
-                    np.asarray(line.get('smoothedPoints') or line.get('points')), self._line_view_coords(line),
+                    np.asarray(line.get('smoothedPoints') or line.get('points')), coords,
                     closed=bool(line.get('closed')))
                 use = (np.arange(self.n_cells) if entry['cell_indices'] is None
                        else np.asarray(entry['cell_indices'], dtype=np.int64))
                 use = use[allowed[use]]
+                n_off = int((~np.isfinite(np.asarray(coords, dtype=np.float64)[use]).all(axis=1)).sum())
+                if n_off == len(use):
+                    empty.append(entry['name'])
+                elif n_off:
+                    notes.append(f"{n_off} cells have no coordinates in {line.get('embeddingName')} "
+                                 f"(line {entry['name']}); left out")
                 val = {'position': pos, 'distance': dist, 'signed_distance': signed}[measure][use]
                 if entry['reversed'] and measure == 'position':
                     val = 1.0 - val
@@ -5625,9 +5638,15 @@ class DataAdaptor:
                 rows.append(use)
                 xs.append(val)
             names = ', '.join(e['name'] for e in spec['lines'])
+            if len(empty) == len(spec['lines']):
+                raise ValueError(f"No cells to plot on {', '.join(empty)}: the cell mask, the cells given for "
+                                 'the lines, or their coordinates in the embedding leave none')
+            notes.extend(f'Line {name} has no cells to plot: its cells are outside the cell mask '
+                         'or have no coordinates in its embedding' for name in empty)
             label = {'position': f'position along {names}', 'distance': f'distance from {names}',
                      'signed_distance': f'signed distance from {names} (left of a line, outside a shape: positive)'}[measure]
-            return {'rows': np.concatenate(rows), 'x': np.concatenate(xs), 'label': label, 'kind': 'continuous'}
+            return {'rows': np.concatenate(rows), 'x': np.concatenate(xs), 'label': label, 'kind': 'continuous',
+                    'notes': notes}
         if source == 'obs':
             x = pd.to_numeric(self.adata.obs[spec['column']], errors='coerce').to_numpy(dtype=np.float64)
             return {'rows': cells, 'x': x[cells], 'label': spec['column'], 'kind': 'continuous'}
@@ -5734,6 +5753,7 @@ class DataAdaptor:
         notes: list[str] = []
         rows = self._trend_rows(gene_sets, genes, notes)
         axis = self._trend_axis(spec, self._trend_cells(cell_indices))
+        notes.extend(axis.get('notes', []))
         cells = axis['rows']
         if len(cells) == 0:
             raise ValueError('No cells to plot: the mask, or the cells given for the lines, leave none')
@@ -5898,7 +5918,7 @@ class DataAdaptor:
             'x': {'kind': axis['kind'], 'label': axis['label'], 'points': x_points},
             'rows': [{'name': r['name'], 'kind': r['kind'], 'genes': r['genes']} for r in rows],
             'splits': splits, 'split_by': list(split_cols), 'dropped_splits': dropped,
-            'series': series, 'n_cells_point': n_cells_point, 'n_cells': int(len(cells)),
+            'series': series, 'n_cells_point': n_cells_point, 'n_cells': int(len(np.unique(cells))),
             'layout': layout, 'y_scale': p['y_scale'], 'set_values': p['set_values'], 'band': p['band'],
             'y_label': y_label, 'notes': notes, 'split_colors': split_colors,
             'value_range': [float(every.min()), float(every.max())] if len(every) else [0.0, 1.0],
@@ -5949,8 +5969,14 @@ class DataAdaptor:
         pts = trends.Points(W=pts.W[:, keep_pts], x=pts.x[keep_pts], lo=pts.lo[keep_pts], hi=pts.hi[keep_pts],
                             labels=None if pts.labels is None else [pts.labels[i] for i in keep_pts])
         keep = np.flatnonzero(np.asarray(pts.W.sum(axis=1)).ravel() > 0)
-        cells = axis['rows'][keep]
-        W = pts.W[keep].tocsr()
+        # Pooled lines that share cells give a cell one row per line. The
+        # permutation is over cells, so the rows fold into one row per cell
+        # whose memberships are counts: profiles stay the rows' means, and a
+        # cell is not counted as two independent draws.
+        import scipy.sparse as sp  # noqa: PLC0415
+        cells, inverse = np.unique(axis['rows'][keep], return_inverse=True)
+        fold = sp.csr_matrix((np.ones(len(keep)), (inverse, np.arange(len(keep)))), shape=(len(cells), len(keep)))
+        W = (fold @ pts.W[keep]).tocsr()
         t = trends.template_at(template if isinstance(template, Mapping) else {}, pts)
         gene_mask, _, _ = self._resolve_gene_mask(gene_subset)
         gene_idx = np.flatnonzero(gene_mask)
