@@ -4534,53 +4534,9 @@ class DataAdaptor:
         Returns:
             Tuple of (positions, distances) arrays, each of shape (n_cells,)
         """
-        if len(line_points) < 2:
-            return np.zeros(len(embedding_coords)), np.full(len(embedding_coords), np.nan)
+        from skopia.trends import project_onto_polyline  # noqa: PLC0415
 
-        line_pts = np.array(line_points)
-        n_cells = len(embedding_coords)
-
-        # Compute cumulative arc length along line
-        segment_lengths = np.sqrt(np.sum(np.diff(line_pts, axis=0) ** 2, axis=1))
-        cumulative_lengths = np.concatenate([[0], np.cumsum(segment_lengths)])
-        total_length = cumulative_lengths[-1]
-
-        positions = np.zeros(n_cells)
-        distances = np.zeros(n_cells)
-
-        for i, cell_pt in enumerate(embedding_coords):
-            best_dist = np.inf
-            best_pos = 0.0
-
-            # Check each line segment
-            for j in range(len(line_pts) - 1):
-                p1 = line_pts[j]
-                p2 = line_pts[j + 1]
-                seg_vec = p2 - p1
-                seg_len_sq = np.dot(seg_vec, seg_vec)
-
-                if seg_len_sq < 1e-12:
-                    # Degenerate segment
-                    t = 0.0
-                else:
-                    # Project point onto segment
-                    t = max(0, min(1, np.dot(cell_pt - p1, seg_vec) / seg_len_sq))
-
-                # Closest point on this segment
-                closest = p1 + t * seg_vec
-                dist = np.sqrt(np.sum((cell_pt - closest) ** 2))
-
-                if dist < best_dist:
-                    best_dist = dist
-                    # Position along total line
-                    if total_length > 1e-12:
-                        best_pos = (cumulative_lengths[j] + t * segment_lengths[j]) / total_length
-                    else:
-                        best_pos = 0.0
-
-            positions[i] = best_pos
-            distances[i] = best_dist
-
+        positions, distances, _ = project_onto_polyline(np.asarray(line_points), embedding_coords)
         return positions, distances
 
     def compute_line_projections(self) -> dict[str, dict[str, np.ndarray]]:
