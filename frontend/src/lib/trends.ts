@@ -433,3 +433,29 @@ export function templateMatchCsv(result: Pick<TemplateMatchResult, 'genes' | 'x_
   const rows = result.genes.map((g) => [g.gene, g.r, g.z, g.p, g.q, g.mean, g.pct, result.x_kind === 'groups' ? g.peak_label : g.peak_x])
   return [head, ...rows].map((r) => r.map(csvCell).join(',')).join('\n') + '\n'
 }
+
+/** The Expression tab's config for *Plot expression along this line*: this
+ *  line on x, the current rows and options kept. With no rows yet, the
+ *  modules of this line's gene association run (if one is held) become the
+ *  rows, drawn as scores (their members together would be unreadable). */
+export function trendConfigForLine(
+  current: HeatmapConfig | null, lineName: string, measure: 'position' | 'distance',
+  association: { line_name: string; modules: { module_id: number; pattern: string; n_genes: number; genes: { gene: string }[] }[] } | null,
+): HeatmapConfig & { trend: TrendOptions; selectedGeneSets: HeatmapConfig['selectedGeneSets'] } {
+  const prior = current ? trendOptionsOf(current) : null
+  let sets = current?.selectedGeneSets ?? []
+  const genes = prior?.genes ?? []
+  let params: TrendParams = prior?.params ?? { ...TREND_DEFAULTS }
+  if (!sets.length && !genes.length && association && association.line_name === lineName && association.modules.length) {
+    sets = association.modules.map((m) => ({ name: `module ${m.module_id}: ${m.pattern} (${m.n_genes})`, genes: m.genes.map((g) => g.gene) }))
+    params = { ...params, set_values: 'score' }
+  }
+  return {
+    cellOrdering: 'none', obsColumn: null, lineName: null, geneOrdering: 'as_provided', aggregateGeneSets: false, nBins: 50,
+    ...(current ?? {}),
+    markerSource: null,
+    selectedGeneSets: sets,
+    plotType: 'trend',
+    trend: { position: { source: 'line', lines: [{ name: lineName }], measure }, genes, params },
+  }
+}

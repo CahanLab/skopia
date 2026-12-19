@@ -4,6 +4,7 @@ import { useLineAssociation, createLineEmbedding, appendDataset, cancelTask } fr
 import GeneSubsetPicker, { useGeneSubset } from './GeneSubsetPicker'
 import { parseGeneCap, GENE_CAP_MAX } from '../lib/lineAssociation'
 import NumberInput from './NumberInput'
+import { trendConfigForLine } from '../lib/trends'
 
 // Pull line_association defaults from user config, with hardcoded fallbacks.
 // Evaluated lazily inside useState so that if the config loads after the
@@ -263,6 +264,14 @@ function LineToolsModal({
   const { runAssociation, isLineAssociationLoading } = useLineAssociation()
   const activeTaskId = useStore((state) => state.activeTaskId)
   const geneSubset = useGeneSubset()
+  // Expression along this line: the Expression tab's trend plot, with this
+  // line on x (position or distance, as the test below is set).
+  const plotAlongLine = useCallback(() => {
+    const st = useStore.getState()
+    st.setHeatmapConfig(trendConfigForLine(st.heatmapConfig, line.name, testVariable, st.lineAssociationResult))
+    st.setCenterPanelView('heatmap')
+    onClose()
+  }, [line.name, testVariable, onClose])
 
   const getCellIndices = useCallback(() => {
     // If this line has projected cells, use those — but intersect with the
@@ -433,6 +442,17 @@ function LineToolsModal({
               </div>
             </div>
           )}
+
+          {/* Expression along the line */}
+          <div style={styles.section}>
+            <div style={styles.sectionTitle}>Expression along this line</div>
+            <div style={styles.row}>
+              <button style={styles.actionButton} onClick={plotAlongLine} data-plot-along-line
+                title="A trend plot in the Expression tab: expression against position along this line (or distance from it, as Test against below is set), with the tab's gene sets, or this line's association modules">
+                Plot expression along this line
+              </button>
+            </div>
+          </div>
 
           {/* Gene Association */}
           <div style={styles.section}>

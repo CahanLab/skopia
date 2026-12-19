@@ -140,6 +140,10 @@ export default function HeatmapView() {
       const transform = displayPreferences.expressionTransform === 'log1p' ? 'log1p' : null
 
       if (config.plotType === 'trend') {
+        if (!(config.selectedGeneSets ?? []).length && !(config.trend?.genes ?? []).length) {
+          setTrendData(null)
+          throw new Error('Nothing to plot yet: pick gene sets or type genes in the settings.')
+        }
         const result = await fetchTrendData(trendRequest(config, cellIndices, lineCells, transform), activeSlot)
         if (seq !== requestSeq.current) return
         setData(null); setDotData(null)

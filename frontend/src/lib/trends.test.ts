@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   TREND_DEFAULTS, trendRequest, trendPanels, templatePreset, templateFromLine, interpolate, templateForAxis, niceTicks, finiteRuns,
   parseGenes, defaultTrendPosition, trendPositionProblem,
-  templateMatchRequest, templateAtPoints, shapeFromLine, templateMatchCsv,
+  templateMatchRequest, templateAtPoints, shapeFromLine, templateMatchCsv, trendConfigForLine,
   type TrendData, type TrendOptions,
 } from './trends'
 import type { HeatmapConfig } from '../store'
@@ -275,5 +275,31 @@ describe('template matching helpers', () => {
     expect(lines[0]).toBe('gene,r,z,p,q,mean,pct_expressing,peak_dpt')
     expect(lines[1]).toBe('Sox2,0.91,5.2,1e-7,0.000002,1.5,0.4,3.5')
     expect(lines[2]).toBe('Pax6,0.8,,,,0.2,0.1,')
+  })
+})
+
+describe('trendConfigForLine (Shapes → Plot expression along this line)', () => {
+  const assoc = (line_name: string) => ({
+    line_name, modules: [
+      { module_id: 1, pattern: 'increasing', n_genes: 2, genes: [{ gene: 'a' }, { gene: 'b' }] },
+      { module_id: 2, pattern: 'peak', n_genes: 1, genes: [{ gene: 'c' }] },
+    ],
+  })
+  it('keeps the current rows and options, and puts this line on x', () => {
+    const current = config(trend({ params: { ...TREND_DEFAULTS, y_scale: 'values' } }))
+    const next = trendConfigForLine(current, 'L9', 'distance', null)
+    expect(next.plotType).toBe('trend')
+    expect(next.selectedGeneSets).toEqual(current.selectedGeneSets)
+    expect(next.trend).toEqual({ position: { source: 'line', lines: [{ name: 'L9' }], measure: 'distance' }, genes: ['Sox2'], params: { ...TREND_DEFAULTS, y_scale: 'values' } })
+  })
+  it('a heatmap config keeps its sets; with no rows, this line\'s association modules become the rows, drawn as scores', () => {
+    const fromHeatmap = trendConfigForLine({ ...config(trend()), plotType: 'heatmap', trend: undefined }, 'L1', 'position', null)
+    expect(fromHeatmap.selectedGeneSets).toHaveLength(1)
+    expect(fromHeatmap.trend!.genes).toEqual([])
+    const fromModules = trendConfigForLine(null, 'L1', 'position', assoc('L1'))
+    expect(fromModules.selectedGeneSets.map((s) => [s.name, s.genes])).toEqual([['module 1: increasing (2)', ['a', 'b']], ['module 2: peak (1)', ['c']]])
+    expect(fromModules.trend!.params.set_values).toBe('score')
+    const otherLine = trendConfigForLine(null, 'L1', 'position', assoc('L2'))
+    expect(otherLine.selectedGeneSets).toEqual([])
   })
 })
