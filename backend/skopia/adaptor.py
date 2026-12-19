@@ -5906,6 +5906,116 @@ class DataAdaptor:
             'background': p['background'], 'transform': transform,
         }
 
+    TREND_AXIS_KEYS = ('binning', 'n_points', 'window_fraction', 'n_bins', 'bin_spacing', 'min_cells')
+    TEMPLATE_GENE_CHUNK = 2000
+
+    def prepare_template_match(
+        self, position: Any, template: Any, *, gene_subset: str | list[str] | dict[str, Any] | None = None,
+        transform: str | None = None, cell_indices: list[int] | None = None,
+        binning: str = 'window', n_points: int = 50, window_fraction: float = 0.1, n_bins: int = 20,
+        bin_spacing: str = 'width', min_cells: int = 10, method: str = 'pearson', direction: str = 'similar',
+        max_q: float | None = 0.05, top_n: int = 100, min_cells_expressing: int = 10,
+    ) -> tuple[Callable[..., dict[str, Any]], Callable[[dict[str, Any]], dict[str, Any]]]:
+        """Genes whose expression along the trend plot's axis follows a template.
+
+        The cells and points are the plot's own, without its split; a point
+        with fewer than ``min_cells`` cells is left out. Read-only, like line
+        association: nothing is written to the AnnData. See
+        ``trends.match_genes`` for the score (r) and the test (z, p; q by
+        Benjamini-Hochberg over the genes tested).
+        """
+        from skopia import trends  # noqa: PLC0415
+
+        if transform not in (None, 'log1p'):
+            raise ValueError("transform must be null or 'log1p'")
+        if method not in trends.MATCH_METHODS:
+            raise ValueError(f"method must be one of {', '.join(trends.MATCH_METHODS)}, got {method!r}")
+        if direction not in trends.MATCH_DIRECTIONS:
+            raise ValueError(f"direction must be one of {', '.join(trends.MATCH_DIRECTIONS)}, got {direction!r}")
+        if max_q is not None and (isinstance(max_q, bool) or not 0 < float(max_q) <= 1):
+            raise ValueError(f'max_q must be above 0 and at most 1, or null to rank every gene; got {max_q!r}')
+        for key, v in (('top_n', top_n), ('min_cells_expressing', min_cells_expressing)):
+            if not isinstance(v, (int, np.integer)) or isinstance(v, bool) or v < 1:
+                raise ValueError(f'{key} must be a whole number of at least 1, got {v!r}')
+        p = self._trend_params({'binning': binning, 'n_points': n_points, 'window_fraction': window_fraction,
+                                'n_bins': n_bins, 'bin_spacing': bin_spacing, 'min_cells': min_cells})
+        spec = self.trend_position_spec(position)
+        axis = self._trend_axis(spec, self._trend_cells(cell_indices))
+        pts = self._trend_points(axis, p)
+        keep_pts = np.flatnonzero(pts.n_cells >= p['min_cells'])
+        if len(keep_pts) < 3:
+            raise ValueError(f"Template matching needs at least three points with {p['min_cells']} cells or more; "
+                             f'this axis has {len(keep_pts)}')
+        pts = trends.Points(W=pts.W[:, keep_pts], x=pts.x[keep_pts], lo=pts.lo[keep_pts], hi=pts.hi[keep_pts],
+                            labels=None if pts.labels is None else [pts.labels[i] for i in keep_pts])
+        keep = np.flatnonzero(np.asarray(pts.W.sum(axis=1)).ravel() > 0)
+        cells = axis['rows'][keep]
+        W = pts.W[keep].tocsr()
+        t = trends.template_at(template if isinstance(template, Mapping) else {}, pts)
+        gene_mask, _, _ = self._resolve_gene_mask(gene_subset)
+        gene_idx = np.flatnonzero(gene_mask)
+        if not len(gene_idx):
+            raise ValueError('No genes to search: the gene subset and the gene mask leave none')
+        src = self.normalized_adata if transform == 'log1p' else self.adata
+        # A copy of the plotted cells' rows: the task must not see later edits.
+        X = src.X[cells][:, gene_idx]
+        names = [str(g) for g in src.var.index[gene_idx]]
+        snap = {'method': method, 'direction': direction, 'max_q': None if max_q is None else float(max_q),
+                'top_n': int(top_n), 'min_cells_expressing': int(min_cells_expressing)}
+        x_points = [{'x': None if pts.labels is not None else float(pts.x[i]),
+                     'lo': None if pts.labels is not None else float(pts.lo[i]),
+                     'hi': None if pts.labels is not None else float(pts.hi[i]),
+                     'label': pts.labels[i] if pts.labels is not None else None,
+                     'n_cells': int(pts.n_cells[i])} for i in range(W.shape[1])]
+        meta = {'points': x_points, 'template': [float(v) for v in t], 'x_label': axis['label'],
+                'x_kind': axis['kind'], 'n_cells': int(len(cells)), 'n_candidates': len(names), **snap}
+
+        def compute_fn(report: Callable[[float, str], None] | None = None) -> dict[str, Any]:
+            n = len(names)
+            parts: dict[str, list[np.ndarray]] = {k: [] for k in ('r', 'z', 'p', 'tested', 'mean', 'pct', 'profile')}
+            step = self.TEMPLATE_GENE_CHUNK
+            for start in range(0, n, step):
+                res = trends.match_genes(W, t, X[:, start:start + step], method=snap['method'],
+                                         direction=snap['direction'],
+                                         min_cells_expressing=snap['min_cells_expressing'])
+                for k in parts:
+                    parts[k].append(res[k])
+                if report:
+                    done = min(n, start + step)
+                    report(done / n, f'Scored {done:,} of {n:,} genes')
+            r, z, pv, tested, mean, pct = (np.concatenate(parts[k]) for k in ('r', 'z', 'p', 'tested', 'mean', 'pct'))
+            profile = np.vstack(parts['profile'])
+            q = trends.bh(pv)
+            ok = tested & (q <= snap['max_q'] if snap['max_q'] is not None else tested)
+            if snap['direction'] == 'similar':
+                ok &= r > 0
+                order = np.argsort(-np.where(ok, r, -np.inf), kind='stable')
+            elif snap['direction'] == 'opposite':
+                ok &= r < 0
+                order = np.argsort(np.where(ok, r, np.inf), kind='stable')
+            else:
+                order = np.argsort(-np.where(ok, np.abs(r), -np.inf), kind='stable')
+            chosen = [i for i in order[:int(ok.sum())]][:snap['top_n']]
+
+            def num(v: float) -> float | None:
+                return float(v) if np.isfinite(v) else None
+
+            genes = []
+            for i in chosen:
+                prof = profile[i]
+                peak = int(np.nanargmax(prof)) if np.isfinite(prof).any() else 0
+                genes.append({'gene': names[i], 'r': num(r[i]), 'z': num(z[i]), 'p': num(pv[i]), 'q': num(q[i]),
+                              'mean': num(mean[i]), 'pct': num(pct[i]),
+                              'peak_x': x_points[peak]['x'], 'peak_label': x_points[peak]['label'],
+                              'profile': [num(v) for v in prof]})
+            return {**meta, 'genes': genes, 'n_tested': int(tested.sum()), 'n_passing': int(ok.sum()),
+                    'n_skipped': int((~tested).sum())}
+
+        def apply_fn(result: dict[str, Any]) -> dict[str, Any]:
+            return result   # read-only: the ranking is the result
+
+        return compute_fn, apply_fn
+
     # =========================================================================
     # Scanpy analysis methods
     # =========================================================================

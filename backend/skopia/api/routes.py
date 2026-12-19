@@ -2421,6 +2421,47 @@ def trend_data(request: TrendDataRequest, dataset: str | None = Query(None)):
         raise HTTPException(status_code=404, detail=str(e))
 
 
+class TemplateMatchRequest(BaseModel):
+    """Genes that follow a template along a trend plot's axis (a background task).
+
+    The axis fields are the plot's (``TrendDataRequest``); ``template`` is
+    ``{x, y}`` control points over a continuous axis or ``{labels, y}`` over
+    a groups axis."""
+    position: dict[str, Any]
+    template: dict[str, Any]
+    gene_subset: str | list[str] | dict[str, Any] | None = None
+    transform: str | None = None
+    cell_indices: list[int] | None = None
+    binning: str = _TD['binning']
+    n_points: int = _TD['n_points']
+    window_fraction: float = _TD['window_fraction']
+    n_bins: int = _TD['n_bins']
+    bin_spacing: str = _TD['bin_spacing']
+    min_cells: int = _TD['min_cells']
+    method: str = 'pearson'
+    direction: str = 'similar'
+    max_q: float | None = 0.05
+    top_n: int = 100
+    min_cells_expressing: int = 10
+
+
+@router.post("/trends/template_match", status_code=202)
+def template_match(request: TemplateMatchRequest, dataset: str | None = Query(None)):
+    """Rank genes by how closely they follow the template (cancellable background task)."""
+    adaptor = get_adaptor(dataset)
+    try:
+        compute_fn, apply_fn = adaptor.prepare_template_match(
+            request.position, request.template, **request.model_dump(exclude={'position', 'template'}))
+        task_id = task_manager.submit(compute_fn, apply_fn)
+        return {"task_id": task_id, "status": "running"}
+    except HTTPException:
+        raise
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
 class CreateLineEmbeddingRequest(BaseModel):
     """Request model for creating a line projection embedding."""
     line_name: str
