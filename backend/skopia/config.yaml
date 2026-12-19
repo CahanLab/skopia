@@ -292,6 +292,25 @@ figures:
     group_order: cnv_score          # cnv_score (quietest group first) | category
     vmax: null                      # symmetric colour (heatmap) or value (lines) limit; null = 99th percentile of |value| (heatmap), the largest (lines)
     colormap: rdbu                  # heatmap: rdbu|prgn|roma
+  expression_trend:
+    binning: window                 # window (sliding windows of cells along x) | bins; a groups axis ignores it
+    n_points: 50                    # windows along x
+    window_fraction: 0.1            # cells per window, as a fraction of the plotted cells
+    n_bins: 20
+    bin_spacing: width              # width (equal stretches of x) | cells (equal numbers of cells)
+    min_cells: 10                   # a point with fewer cells in a series is a gap
+    split_by: null                  # label columns; each combination of their labels is its own series
+    set_values: both                # genes (every member a line) | score (one line per set) | both
+    layout: auto                    # auto | by_split (a panel per split) | by_row (a panel per set or gene)
+    y_scale: minmax                 # minmax (each line 0..1) | zscore (each line standardised) | values
+    band: none                      # none | sem | sd of the point's cells
+    show_cells: false               # dots for a sample of cells (continuous x, values only)
+    background: '#16213e'
+    # How a set's score is computed; same options and defaults as display.gene_set_*
+    gene_set_scoring_method: mean
+    gene_set_per_gene_norm: zscore_mad
+    gene_set_per_gene_clip: 1.0
+    gene_set_aggregation: mean
   # A Panels-tab figure saved as a spec (edited in the Panels tab, not the
   # Figures form). panels must hold rows*cols entries, so a create sends them.
   embedding_panels:
