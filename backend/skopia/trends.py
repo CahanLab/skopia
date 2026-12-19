@@ -245,3 +245,130 @@ def scale_series(values: np.ndarray, mode: str) -> tuple[np.ndarray, np.ndarray,
                 slope[i], offset[i] = ((1 / sd, -mu / sd) if sd > 0 else (0.0, 0.0))
     with np.errstate(invalid='ignore'):
         return v * slope[:, None] + offset[:, None], slope, offset
+
+
+# ---------------------------------------------------------------------------
+# Template matching
+# ---------------------------------------------------------------------------
+
+def template_at(template: dict, points: Points) -> np.ndarray:
+    """The template's value at each point. Over a continuous axis it is
+    control points ``{x, y}`` in the axis's units, joined by straight lines
+    and held flat past the ends; over labels it is ``{labels, y}``, one value
+    per label, and every plotted label needs one."""
+    y = np.asarray(template.get('y') or [], dtype=np.float64)
+    if points.labels is not None:
+        labels = [str(v) for v in template.get('labels') or []]
+        if len(labels) != len(y):
+            raise ValueError('template.labels and template.y must have the same length')
+        value = dict(zip(labels, y))
+        missing = [lab for lab in points.labels if lab not in value]
+        if missing:
+            raise ValueError(f"The template has no value for {', '.join(repr(m) for m in missing)}")
+        out = np.array([value[lab] for lab in points.labels], dtype=np.float64)
+    else:
+        xs = np.asarray(template.get('x') or [], dtype=np.float64)
+        if len(xs) != len(y) or len(xs) < 2:
+            raise ValueError('template.x and template.y must give at least two control points of the same length')
+        if not (np.all(np.isfinite(xs)) and np.all(np.isfinite(y))):
+            raise ValueError('template control points must be finite numbers')
+        order = np.argsort(xs, kind='stable')
+        out = np.interp(points.x, xs[order], y[order])
+    if len(out) < 2 or np.ptp(out) <= 1e-12 * max(1.0, float(np.abs(out).max())):
+        raise ValueError('A flat template matches nothing: give it a rise, a fall or a peak over the plotted points')
+    return out
+
+
+def cell_weights(W, t: np.ndarray) -> np.ndarray:
+    """``a_c`` such that ``sum_w t'_w m_w = sum_c a_c x_c`` for any gene, with
+    ``t'`` the template centred over the points and ``m`` the gene's point
+    means. The weights sum to zero."""
+    n = np.asarray(W.sum(axis=0)).ravel().astype(np.float64)
+    tc = np.asarray(t, dtype=np.float64) - np.mean(t)
+    return np.asarray(W @ (tc / n)).ravel()
+
+
+def match_genes(W, t: np.ndarray, X, *, method: str, direction: str, min_cells_expressing: int) -> dict:
+    """Score genes (columns of X, cells × genes) against a template over the
+    points of W.
+
+    ``r`` is the Pearson or Spearman correlation between a gene's profile
+    (its point means) and the template: the similarity of shape, blind to
+    level and amplitude. ``z`` asks whether the gene follows the template
+    beyond noise: ``T = sum_w t'_w m_w = sum_c a_c x_c`` is linear in the
+    cells, and under a random reassignment of positions among the cells (a
+    permutation test) its mean is 0 and its variance
+    ``sum_c a_c**2 * sum_c (x_c - x_bar)**2 / (N - 1)``, both exact. p is the
+    normal tail of z: upper for ``similar``, lower for ``opposite``, both for
+    ``both``. Cells in no point are not part of the population. A gene seen
+    in fewer than ``min_cells_expressing`` cells (cells with a value other
+    than 0, so scaled data with negative values counts), or constant, is not tested
+    (``tested`` False, NaN r, z and p): the normal tail is least trustworthy
+    exactly there.
+    """
+    import scipy.sparse as sp  # noqa: PLC0415
+    from scipy.stats import norm, rankdata  # noqa: PLC0415
+
+    if method not in MATCH_METHODS:
+        raise ValueError(f"method must be one of {', '.join(MATCH_METHODS)}, got {method!r}")
+    if direction not in MATCH_DIRECTIONS:
+        raise ValueError(f"direction must be one of {', '.join(MATCH_DIRECTIONS)}, got {direction!r}")
+    keep = np.flatnonzero(np.asarray(W.sum(axis=1)).ravel() > 0)
+    W = W[keep]
+    X = X[keep]
+    n_cells = len(keep)
+    t = np.asarray(t, dtype=np.float64)
+    tc = t - t.mean()
+
+    mean, _, _ = point_means(W, X)
+    P = mean.T                                            # genes × points
+    if sp.issparse(X):
+        Xc = X.tocsr().astype(np.float64)
+        s1 = np.asarray(Xc.sum(axis=0)).ravel()
+        s2 = np.asarray(Xc.multiply(Xc).sum(axis=0)).ravel()
+        n_expr = np.asarray((Xc != 0).sum(axis=0)).ravel()
+    else:
+        Xd = np.asarray(X, dtype=np.float64)
+        s1, s2, n_expr = Xd.sum(axis=0), (Xd * Xd).sum(axis=0), (Xd != 0).sum(axis=0)
+    xbar = s1 / max(n_cells, 1)
+    ss = s2 - n_cells * xbar * xbar
+    ss[ss <= 1e-12 * (np.abs(s2) + 1.0)] = 0.0
+
+    a = cell_weights(W, t)
+    T = P @ tc
+    with np.errstate(invalid='ignore', divide='ignore'):
+        z = T / np.sqrt((a @ a) * ss / max(n_cells - 1, 1))
+        if method == 'spearman':
+            Pr, tr = rankdata(P, axis=1), rankdata(t)
+        else:
+            Pr, tr = P, t
+        Pc = Pr - Pr.mean(axis=1, keepdims=True)
+        trc = tr - tr.mean()
+        r = (Pc @ trc) / (np.linalg.norm(Pc, axis=1) * np.linalg.norm(trc))
+    tested = (n_expr >= int(min_cells_expressing)) & (ss > 0) & np.isfinite(r) & np.isfinite(z)
+    if direction == 'similar':
+        p = norm.sf(z)
+    elif direction == 'opposite':
+        p = norm.cdf(z)
+    else:
+        p = 2 * norm.sf(np.abs(z))
+    nan = np.where(tested, 1.0, np.nan)
+    return {'r': r * nan, 'z': z * nan, 'p': p * nan, 'tested': tested,
+            'mean': xbar, 'pct': n_expr / max(n_cells, 1), 'n_expressing': n_expr, 'profile': P}
+
+
+def bh(p: np.ndarray) -> np.ndarray:
+    """Benjamini-Hochberg adjusted p over the finite entries; NaN stays NaN."""
+    p = np.asarray(p, dtype=np.float64)
+    q = np.full_like(p, np.nan)
+    ok = np.isfinite(p)
+    m = int(ok.sum())
+    if m:
+        vals = p[ok]
+        order = np.argsort(vals, kind='stable')
+        ranked = vals[order] * m / np.arange(1, m + 1)
+        ranked = np.minimum.accumulate(ranked[::-1])[::-1]
+        out = np.empty(m)
+        out[order] = np.clip(ranked, 0.0, 1.0)
+        q[ok] = out
+    return q

@@ -174,3 +174,108 @@ def test_defaults_name_every_param():
     assert trends.DEFAULTS['n_points'] == 50 and trends.DEFAULTS['window_fraction'] == 0.1
     assert trends.DEFAULTS['min_cells'] == 10 and trends.DEFAULTS['y_scale'] == 'minmax'
     assert set(trends.DEFAULTS) == set(trends.PARAM_KEYS)
+
+
+# ---------------------------------------------------------------------------
+# Template matching
+# ---------------------------------------------------------------------------
+
+def _rising(pts):
+    return trends.template_at({'x': [0.0, 1.0], 'y': [0.0, 1.0]}, pts)
+
+
+def test_template_at_interpolates_and_matches_labels():
+    pts = trends.bin_points(np.linspace(0, 1, 100), n_bins=4, spacing='width')
+    t = trends.template_at({'x': [0.0, 0.5, 1.0], 'y': [0.0, 1.0, 0.0]}, pts)
+    np.testing.assert_allclose(t, 1 - np.abs(pts.x - 0.5) * 2)
+    g = trends.group_points(np.array(['a', 'b', 'c', 'a']), ['c', 'a', 'b'])
+    assert trends.template_at({'labels': ['a', 'b', 'c'], 'y': [1, 2, 3]}, g).tolist() == [3, 1, 2]
+    with pytest.raises(ValueError, match="'b'"):
+        trends.template_at({'labels': ['a', 'c'], 'y': [1, 3]}, g)
+
+
+def test_flat_template_is_refused():
+    pts = trends.bin_points(np.linspace(0, 1, 100), n_bins=4, spacing='width')
+    with pytest.raises(ValueError, match='flat'):
+        trends.template_at({'x': [0.0, 1.0], 'y': [2.0, 2.0]}, pts)
+
+
+def test_contrast_moments_match_real_permutations():
+    rng = np.random.default_rng(3)
+    x = rng.uniform(size=800)
+    gene = rng.poisson(1.0 + 0.6 * x).astype(np.float64)
+    pts = trends.window_points(x, n_points=30, fraction=0.15)
+    t = trends.template_at({'x': [0.0, 0.5, 1.0], 'y': [0.0, 1.0, 0.2]}, pts)
+    res = trends.match_genes(pts.W, t, gene[:, None], method='pearson', direction='similar', min_cells_expressing=1)
+    a = trends.cell_weights(pts.W, t)
+    T_obs = a @ gene
+    null = np.array([a @ rng.permutation(gene) for _ in range(4000)])
+    z_perm = (T_obs - null.mean()) / null.std()
+    assert abs(null.mean()) < 0.05 * null.std()
+    assert res['z'][0] == pytest.approx(z_perm, abs=0.1)
+
+
+def test_null_p_values_are_uniform():
+    from scipy.stats import kstest
+    rng = np.random.default_rng(4)
+    n_cells, n_genes = 2000, 200
+    x = rng.uniform(size=n_cells)
+    X = rng.poisson(rng.uniform(0.5, 3.0, size=n_genes), size=(n_cells, n_genes)).astype(np.float64)
+    pts = trends.window_points(x, n_points=50, fraction=0.1)
+    res = trends.match_genes(pts.W, _rising(pts), X, method='pearson', direction='similar', min_cells_expressing=50)
+    p = res['p'][res['tested']]
+    assert len(p) == n_genes
+    assert kstest(p, 'uniform').pvalue > 0.01
+
+
+def test_planted_gene_ranks_first():
+    from scipy.sparse import csr_matrix
+    rng = np.random.default_rng(5)
+    x = rng.uniform(size=1500)
+    X = rng.poisson(1.0, size=(1500, 60)).astype(np.float64)
+    X[:, 7] = rng.poisson(0.5 + 3.0 * x)
+    pts = trends.window_points(x, n_points=40, fraction=0.1)
+    t = _rising(pts)
+    sim = trends.match_genes(pts.W, t, csr_matrix(X), method='pearson', direction='similar', min_cells_expressing=10)
+    assert int(np.nanargmax(sim['r'])) == 7 and sim['r'][7] > 0.9
+    assert trends.bh(sim['p'])[7] < 1e-6
+    opp = trends.match_genes(pts.W, t, X, method='pearson', direction='opposite', min_cells_expressing=10)
+    assert opp['p'][7] > 0.99
+    assert opp['profile'].shape == (60, pts.W.shape[1])
+
+
+def test_spearman_ranks_both_sides():
+    x = np.linspace(0, 1, 400)
+    X = np.column_stack([x ** 8, -(x ** 8)])
+    pts = trends.bin_points(x, n_bins=10, spacing='width')
+    t = _rising(pts)
+    pear = trends.match_genes(pts.W, t, X, method='pearson', direction='both', min_cells_expressing=1)
+    spear = trends.match_genes(pts.W, t, X, method='spearman', direction='both', min_cells_expressing=1)
+    assert spear['r'][0] == pytest.approx(1.0) and pear['r'][0] < 0.95
+    assert spear['r'][1] == pytest.approx(-1.0)
+    assert spear['p'][1] < 1e-6                           # two-sided: the falling gene counts too
+
+
+def test_untested_genes_are_flagged():
+    rng = np.random.default_rng(6)
+    x = rng.uniform(size=300)
+    X = np.zeros((300, 3))
+    X[:, 1] = 0
+    X[:3, 1] = 5.0                                         # seen in three cells
+    X[:, 2] = rng.poisson(2.0, size=300)
+    pts = trends.window_points(x, n_points=20, fraction=0.2)
+    res = trends.match_genes(pts.W, _rising(pts), X, method='pearson', direction='similar', min_cells_expressing=10)
+    assert res['tested'].tolist() == [False, False, True]
+    assert np.all(np.isnan(res['r'][:2])) and np.all(np.isnan(res['p'][:2]))
+    q = trends.bh(res['p'])
+    assert np.all(np.isnan(q[:2])) and np.isfinite(q[2])
+    assert res['pct'][1] == pytest.approx(0.01)
+
+
+def test_bh_matches_statsmodels():
+    from statsmodels.stats.multitest import multipletests
+    p = np.array([0.01, 0.04, 0.03, 0.5, np.nan, 0.002])
+    q = trends.bh(p)
+    ref = multipletests(p[np.isfinite(p)], method='fdr_bh')[1]
+    np.testing.assert_allclose(q[np.isfinite(p)], ref)
+    assert np.isnan(q[4])
