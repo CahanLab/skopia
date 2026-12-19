@@ -27,6 +27,12 @@ const BACKEND_DEFAULTS: Record<string, Record<string, unknown>> = {
     color_by: 'mean', standard_scale: 'none', expression_cutoff: 0.0, gene_ordering: 'as_provided', group_ordering: 'as_given',
     swap_axes: false, colormap: 'viridis', vmax: null, dot_max: null, background: '#16213e',
   },
+  expression_trend: {
+    binning: 'window', n_points: 50, window_fraction: 0.1, n_bins: 20, bin_spacing: 'width', min_cells: 10,
+    split_by: null, set_values: 'both', layout: 'auto', y_scale: 'minmax', band: 'none', show_cells: false,
+    background: '#16213e', gene_set_scoring_method: 'mean', gene_set_per_gene_norm: 'zscore_mad',
+    gene_set_per_gene_clip: 1.0, gene_set_aggregation: 'mean',
+  },
 }
 
 describe('FIGURE_SCHEMAS', () => {
@@ -122,5 +128,25 @@ describe('blankLabel', () => {
   it('keeps off for a filter or an option a blank turns off', () => {
     expect(blankLabel(field('enrichment_heatmap', 'collapse_jaccard'))).toBe(' (blank = off)')
     expect(blankLabel(field('cnv_plot', 'min_cells'))).toBe('')
+  })
+})
+
+describe('a columns field (a trend plot\'s split_by)', () => {
+  it('sends a list of column names, or null when none is lit', () => {
+    expect(coerceParams('expression_trend', { split_by: [] })).toEqual({ split_by: null })
+    expect(coerceParams('expression_trend', { split_by: ['stage', 'cluster'] })).toEqual({ split_by: ['stage', 'cluster'] })
+    expect(coerceParams('expression_trend', { split_by: null })).toEqual({ split_by: null })
+  })
+  it('takes its options from the live label columns', () => {
+    const f = FIGURE_SCHEMAS.expression_trend.find((x) => x.name === 'split_by')!
+    expect(f.type).toBe('columns')
+    expect(fieldOptions(f, { label_columns: ['stage', 'cluster'] })).toEqual(['stage', 'cluster'])
+  })
+  it('shows the window fields only for windows and the bin fields only for bins', () => {
+    const names = (binning: string) => visibleFields('expression_trend', { binning }, {}, null).map((f) => f.name)
+    expect(names('window')).toContain('window_fraction')
+    expect(names('window')).not.toContain('n_bins')
+    expect(names('bins')).toContain('bin_spacing')
+    expect(names('bins')).not.toContain('n_points')
   })
 })

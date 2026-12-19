@@ -279,3 +279,10 @@ def test_bh_matches_statsmodels():
     ref = multipletests(p[np.isfinite(p)], method='fdr_bh')[1]
     np.testing.assert_allclose(q[np.isfinite(p)], ref)
     assert np.isnan(q[4])
+
+
+def test_window_points_hold_at_least_min_size_cells():
+    pts = trends.window_points(np.arange(50.0), n_points=10, fraction=0.1, min_size=10)
+    assert np.all(pts.n_cells == 10)
+    whole = trends.window_points(np.arange(5.0), n_points=10, fraction=0.1, min_size=10)
+    assert whole.n_cells.tolist() == [5]                  # never more than every cell

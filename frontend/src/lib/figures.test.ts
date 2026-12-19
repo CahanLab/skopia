@@ -14,6 +14,17 @@ describe('defaultTitle', () => {
     expect(defaultTitle('enrichment_network', { enrichment_keys: ['k'] }, {})).toBe('Enrichment network: k')
     expect(defaultTitle('composition_barplot', { column_a: 'leiden', column_b: 'sample' }, {})).toBe('Composition of leiden by sample')
   })
+  it('names a trend figure as the backend does: its rows, then its axis', () => {
+    const line = { source: 'line', lines: [{ name: 'L1' }, { name: 'L2' }] }
+    expect(defaultTitle('expression_trend', { gene_sets: [{ name: 'S' }], genes: ['g0'], position: line }, {}))
+      .toBe('Trend: S, g0 along L1, L2')
+    expect(defaultTitle('expression_trend', { gene_sets: [], genes: ['a', 'b', 'c', 'd', 'e'], position: { source: 'groups', column: 'stage' } }, {}))
+      .toBe('Trend: a, b, c and 2 more by stage')
+    expect(defaultTitle('expression_trend', { genes: ['a'], position: { source: 'embedding', embedding: 'X_umap', dim: 1 } }, {}))
+      .toBe('Trend: a along X_umap 2')
+    expect(defaultTitle('expression_trend', { genes: ['a'], position: { source: 'obs', column: 'dpt' } }, {}))
+      .toBe('Trend: a along dpt')
+  })
 })
 
 describe('divergingColor', () => {

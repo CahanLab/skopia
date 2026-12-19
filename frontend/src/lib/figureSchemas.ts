@@ -12,7 +12,8 @@ export interface ParamField {
   label: string
   /** 'order': a dragged order (a list of names) set by interacting with the
    *  plot, not typed; the form shows a line with a clear button. */
-  type: 'number' | 'int' | 'select' | 'bool' | 'nullable-number' | 'color' | 'order'
+  /** 'columns': a list of label columns, lit in order from the live data (a trend plot's split_by). */
+  type: 'number' | 'int' | 'select' | 'bool' | 'nullable-number' | 'color' | 'order' | 'columns'
   /** What a blank nullable number means, shown after the label; default 'off'. */
   blank?: string
   min?: number
@@ -134,6 +135,25 @@ export const FIGURE_SCHEMAS: Record<FigureKind, ParamField[]> = {
   ],
   // Edited in the Panels tab (lib/panelsFigureRecord), never in this form.
   embedding_panels: [],
+  expression_trend: [
+    { name: 'binning', label: 'Points along x', type: 'select', options: [{ value: 'window', label: 'sliding windows of cells' }, { value: 'bins', label: 'bins of x' }], help: 'A continuous axis only; groups are their own points.' },
+    { name: 'n_points', label: 'Windows', type: 'int', min: 3, max: 500, showIf: { param: 'binning', equals: 'window' } },
+    { name: 'window_fraction', label: 'Cells per window (fraction)', type: 'number', min: 0.01, max: 1, step: 0.01, showIf: { param: 'binning', equals: 'window' }, help: 'Of the plotted cells; a window never holds fewer than "Leave a gap under" cells.' },
+    { name: 'n_bins', label: 'Bins', type: 'int', min: 2, max: 500, showIf: { param: 'binning', equals: 'bins' } },
+    { name: 'bin_spacing', label: 'Bins of', type: 'select', options: [{ value: 'width', label: 'equal width' }, { value: 'cells', label: 'equal cell counts' }], showIf: { param: 'binning', equals: 'bins' } },
+    { name: 'min_cells', label: 'Leave a gap under (cells)', type: 'int', min: 1, max: 100000, help: 'A point with fewer cells in a series is not drawn; the mean of a few cells is noise.' },
+    { name: 'split_by', label: 'Split by', type: 'columns', optionsFrom: 'label_columns', help: 'Label columns; each combination of their labels is its own line. Click in the order to nest.' },
+    { name: 'set_values', label: 'Sets drawn as', type: 'select', options: [{ value: 'both', label: 'members and score' }, { value: 'genes', label: 'members' }, { value: 'score', label: 'score' }] },
+    { name: 'layout', label: 'Panels', type: 'select', options: [{ value: 'auto', label: 'automatic' }, { value: 'by_split', label: 'one per split' }, { value: 'by_row', label: 'one per set or gene' }], help: 'Automatic: one per set or gene when the cells are split, else one panel.' },
+    { name: 'y_scale', label: 'y', type: 'select', options: [{ value: 'minmax', label: 'each line 0..1' }, { value: 'zscore', label: 'each line as a z-score' }, { value: 'values', label: 'values' }] },
+    { name: 'band', label: 'Band', type: 'select', options: [{ value: 'none', label: 'none' }, { value: 'sem', label: '± SEM of the cells' }, { value: 'sd', label: '± SD of the cells' }], help: 'Cells of one sample are not independent, so a SEM over cells is narrower than the uncertainty between samples.' },
+    { name: 'show_cells', label: 'Show cells', type: 'bool', help: 'A sample of cells as dots; continuous x with values on y only.' },
+    { name: 'background', label: 'Background', type: 'color' },
+    { name: 'gene_set_scoring_method', label: 'Set scoring', type: 'select', options: SCORING_METHOD_OPTIONS.map(({ value, label }) => ({ value, label })), help: 'How a set\'s score line is computed, as Display colors the embedding by it.' },
+    { name: 'gene_set_per_gene_norm', label: 'Per-gene normalization', type: 'select', options: PER_GENE_NORM_OPTIONS.map(({ value, label }) => ({ value, label })), help: 'Mean scoring only. Statistics are over every cell, as for the embedding color.' },
+    { name: 'gene_set_per_gene_clip', label: 'Per-gene clip %', type: 'number', min: 0, max: 5, step: 0.5, help: 'Min-max only: each gene is clipped at this percentile at both ends before the rescale.' },
+    { name: 'gene_set_aggregation', label: 'Aggregation', type: 'select', options: AGGREGATION_OPTIONS.map(({ value, label }) => ({ value, label })) },
+  ],
 }
 
 /** Turn form strings into what the backend expects: ints rounded and
@@ -145,7 +165,7 @@ export function coerceParams(kind: FigureKind, raw: Record<string, unknown>): Re
     const f = fields.get(name)
     if (!f) { out[name] = value; continue }
     if (f.type === 'bool') { out[name] = Boolean(value); continue }
-    if (f.type === 'order') { out[name] = Array.isArray(value) && value.length ? value.map(String) : null; continue }
+    if (f.type === 'order' || f.type === 'columns') { out[name] = Array.isArray(value) && value.length ? value.map(String) : null; continue }
     if (f.type === 'select' || f.type === 'color') { out[name] = value == null ? null : String(value); continue }
     if (f.type === 'nullable-number') {
       const s = value == null ? '' : String(value).trim()

@@ -5,7 +5,7 @@
 import { markerParams, type MarkerSource, type DotplotOptions, DEFAULT_DOTPLOT_OPTIONS, restrictionWire, geneSetGroupWire } from './markerSelection'
 import { DEFAULT_GENE_SET_SCORING, scoringParams, type GeneSetScoring } from './geneSetScoring'
 
-export type FigureKind = 'enrichment_heatmap' | 'enrichment_network' | 'composition_barplot' | 'expression_heatmap' | 'cnv_plot' | 'expression_dotplot' | 'embedding_panels'
+export type FigureKind = 'enrichment_heatmap' | 'enrichment_network' | 'composition_barplot' | 'expression_heatmap' | 'cnv_plot' | 'expression_dotplot' | 'embedding_panels' | 'expression_trend'
 
 export const FIGURE_KIND_LABELS: Record<FigureKind, string> = {
   enrichment_heatmap: 'Enrichment heatmap',
@@ -15,6 +15,7 @@ export const FIGURE_KIND_LABELS: Record<FigureKind, string> = {
   cnv_plot: 'CNV plot',
   expression_dotplot: 'Dot plot',
   embedding_panels: 'Panels',
+  expression_trend: 'Trend plot',
 }
 
 export interface FigureProvenance {
@@ -389,6 +390,17 @@ export function defaultTitle(kind: FigureKind, inputs: Record<string, unknown>, 
   if (kind === 'composition_barplot') return `Composition of ${String(inputs.column_a)} by ${String(inputs.column_b)}`
   if (kind === 'embedding_panels') return `Panels: ${String(inputs.embedding)}`
   if (kind === 'cnv_plot') return `CNV plot: ${String(inputs.key)}`
+  if (kind === 'expression_trend') {
+    // The backend's _default_figure_title, word for word.
+    const names = [...((inputs.gene_sets as { name: string }[] | undefined) ?? []).map((s) => s.name), ...((inputs.genes as string[] | undefined) ?? [])]
+    const what = names.slice(0, 3).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '')
+    const pos = (inputs.position ?? {}) as { source?: string; lines?: { name: string }[]; column?: string; embedding?: string; dim?: number }
+    const axis = pos.source === 'line' ? `along ${(pos.lines ?? []).map((l) => l.name).join(', ')}`
+      : pos.source === 'groups' ? `by ${pos.column}`
+        : pos.source === 'embedding' ? `along ${pos.embedding} ${(pos.dim ?? 0) + 1}`
+          : `along ${pos.column}`
+    return `Trend: ${what} ${axis}`
+  }
   const sets = (inputs.gene_sets as { name: string }[] | undefined) ?? []
   const restrict = inputs.marker_restrict as { label: string } | null | undefined
   const markers = inputs.marker_key ? [`markers ${String(inputs.marker_key)}${restrict ? ` in ${restrict.label}` : ''}`] : []

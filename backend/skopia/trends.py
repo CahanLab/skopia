@@ -146,18 +146,19 @@ def _continuous(x: np.ndarray, members: list[np.ndarray]) -> Points:
                   hi=np.array([x[m].max() for m in members]))
 
 
-def window_points(x: np.ndarray, n_points: int, fraction: float) -> Points:
+def window_points(x: np.ndarray, n_points: int, fraction: float, min_size: int = 1) -> Points:
     """Sliding windows of cells ordered by x: each holds ``fraction`` of the
-    cells with a position, and the windows start evenly spaced in rank, so a
-    dense stretch of x gets more points. Windows that would repeat (fewer
-    cells than points) are kept once."""
+    cells with a position, but at least ``min_size`` (the plot's min_cells,
+    so a small selection does not leave every window a gap), and the windows
+    start evenly spaced in rank, so a dense stretch of x gets more points.
+    Windows that would repeat (fewer cells than points) are kept once."""
     x = np.asarray(x, dtype=np.float64)
     valid = np.flatnonzero(np.isfinite(x))
     order = valid[np.argsort(x[valid], kind='stable')]
     n = len(order)
     if n == 0:
         return _continuous(x, [])
-    size = int(min(n, max(1, round(fraction * n))))
+    size = int(min(n, max(1, int(min_size), round(fraction * n))))
     starts = np.unique(np.round(np.linspace(0, n - size, max(1, int(n_points)))).astype(np.int64))
     return _continuous(x, [order[s:s + size] for s in starts])
 
@@ -281,7 +282,7 @@ def template_at(template: dict, points: Points) -> np.ndarray:
 
 def cell_weights(W, t: np.ndarray) -> np.ndarray:
     """``a_c`` such that ``sum_w t'_w m_w = sum_c a_c x_c`` for any gene, with
-    ``t'`` the template centred over the points and ``m`` the gene's point
+    ``t'`` the template centered over the points and ``m`` the gene's point
     means. The weights sum to zero."""
     n = np.asarray(W.sum(axis=0)).ravel().astype(np.float64)
     tc = np.asarray(t, dtype=np.float64) - np.mean(t)

@@ -104,6 +104,24 @@ function ParamInput({ field, value, onChange, dynamicOptions }: { field: ParamFi
       </>
     )
   }
+  if (field.type === 'columns') {
+    const lit = Array.isArray(value) ? value.map(String) : []
+    const toggle = (name: string) => onChange(lit.includes(name) ? lit.filter((c) => c !== name) : [...lit, name])
+    return (
+      <>
+        <label style={styles.label} title={field.help}>{field.label}{lit.length > 1 ? ` (${lit.join(' then ')})` : ''}</label>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }} data-param={field.name}>
+          {(dynamicOptions ?? []).map((name) => (
+            <button key={name} type="button" onClick={() => toggle(name)} title={lit.includes(name) ? `${name}: split ${lit.indexOf(name) + 1}` : name}
+              style={{ fontSize: '11px', padding: '2px 7px', borderRadius: '10px', cursor: 'pointer', border: '1px solid #0f3460',
+                background: lit.includes(name) ? '#4ecdc4' : '#0f1625', color: lit.includes(name) ? '#0f1625' : '#ccc' }}>
+              {name}
+            </button>
+          ))}
+        </div>
+      </>
+    )
+  }
   if (field.type === 'select') {
     const options = field.optionsFrom
       ? [{ value: '', label: '— none —' }, ...(dynamicOptions ?? []).map((v) => ({ value: v, label: v }))]

@@ -302,7 +302,7 @@ figures:
     split_by: null                  # label columns; each combination of their labels is its own series
     set_values: both                # genes (every member a line) | score (one line per set) | both
     layout: auto                    # auto | by_split (a panel per split) | by_row (a panel per set or gene)
-    y_scale: minmax                 # minmax (each line 0..1) | zscore (each line standardised) | values
+    y_scale: minmax                 # minmax (each line 0..1) | zscore (each line standardized) | values
     band: none                      # none | sem | sd of the point's cells
     show_cells: false               # dots for a sample of cells (continuous x, values only)
     background: '#16213e'

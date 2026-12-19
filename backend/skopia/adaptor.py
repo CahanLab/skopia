@@ -19,6 +19,7 @@ import scanpy as sc
 
 from .analysis_record import AnalysisRecord, SELECTION_CAP
 from .diffexp import compute_diffexp
+from .trends import PARAM_KEYS as _TREND_PARAM_KEYS
 
 
 def _nullable(arr: np.ndarray) -> list:
@@ -5646,7 +5647,7 @@ class DataAdaptor:
             return trends.group_points(axis['x'], axis['order'])
         if p['binning'] == 'bins':
             return trends.bin_points(axis['x'], p['n_bins'], p['bin_spacing'])
-        return trends.window_points(axis['x'], p['n_points'], p['window_fraction'])
+        return trends.window_points(axis['x'], p['n_points'], p['window_fraction'], min_size=p['min_cells'])
 
     def _trend_params(self, params: dict[str, Any]) -> dict[str, Any]:
         from skopia import trends  # noqa: PLC0415
@@ -5871,7 +5872,7 @@ class DataAdaptor:
                                            for i in range(len(rows))))
             if mixed:
                 notes.append("Set scores and gene expression share this y axis but not their units: a set's score "
-                             'is its genes scored as Display scores sets (by default each gene standardised first)')
+                             'is its genes scored as Display scores sets (by default each gene standardized first)')
         if gapped:
             what = (', '.join(pts.labels[i] for i in sorted(gapped)) if pts.labels is not None
                     else f'{len(gapped)} of {n_pts} points')
@@ -5887,7 +5888,7 @@ class DataAdaptor:
                 cats = [str(c) for c in self.adata.obs[split_cols[0]].cat.categories]
                 split_colors = dict(zip(cats, colors))
         y_label = {'minmax': 'each line scaled to 0..1', 'zscore': 'each line as a z-score over its points',
-                   'values': 'expression' + (' (log1p of normalised counts)' if transform == 'log1p' else '')}[p['y_scale']]
+                   'values': 'expression' + (' (log1p of normalized counts)' if transform == 'log1p' else '')}[p['y_scale']]
         x_points = [{'x': None if pts.labels is not None else float(pts.x[i]),
                      'lo': None if pts.labels is not None else float(pts.lo[i]),
                      'hi': None if pts.labels is not None else float(pts.hi[i]),
@@ -8339,7 +8340,7 @@ class DataAdaptor:
     FIGURES_UNS_KEY = 'skopia_figures'
     FIGURES_SEQ_KEY = 'skopia_figures_seq'
     FIGURE_KINDS = ('enrichment_heatmap', 'enrichment_network', 'composition_barplot', 'expression_heatmap',
-                    'cnv_plot', 'expression_dotplot', 'embedding_panels')
+                    'cnv_plot', 'expression_dotplot', 'embedding_panels', 'expression_trend')
     # Kinds renamed since a file or an analysis record may have been written.
     # cnv_heatmap became cnv_plot (2026-12-18) when it gained a line plot.
     _LEGACY_FIGURE_KINDS = {'cnv_heatmap': 'cnv_plot'}
@@ -8377,6 +8378,7 @@ class DataAdaptor:
                                                     'background'),
         'embedding_panels': ('rows', 'cols', 'background', 'point_size', 'point_opacity', 'show_grid', 'grid_color',
                              'grid_line_width', 'grid_divisions', 'panels', 'overlay', 'scoring'),
+        'expression_trend': _TREND_PARAM_KEYS,
     }
 
     def _figure_store(self) -> dict[str, str]:
@@ -8504,6 +8506,23 @@ class DataAdaptor:
                                  f"have {sorted(self._cnv_store()) or 'none'}")
             # The grouping is a param (group_by), so the Figures tab can change it.
             return {'key': str(key), **self._figure_cell_inputs(inputs)}
+        if kind == 'expression_trend':
+            sets = inputs.get('gene_sets') or []
+            if not isinstance(sets, list) or not all(isinstance(s, dict) and s.get('genes') for s in sets):
+                raise ValueError('inputs.gene_sets must be a list of {name, genes}')
+            genes = inputs.get('genes') or []
+            if not isinstance(genes, list) or not all(isinstance(g, str) for g in genes):
+                raise ValueError('inputs.genes must be a list of gene names')
+            if not sets and not genes:
+                raise ValueError('A trend figure needs a gene set or a gene to draw')
+            transform = inputs.get('transform') or None
+            if transform not in (None, 'log1p'):
+                raise ValueError("inputs.transform must be null or 'log1p'")
+            # Line cells (each line's projections narrowed by the mask) are
+            # frozen in the position, like the figure's own cell list.
+            return {'gene_sets': self._figure_gene_sets(sets), 'genes': list(dict.fromkeys(genes)),
+                    'position': self.trend_position_spec(inputs.get('position')), 'transform': transform,
+                    **self._figure_cell_inputs(inputs)}
         raise ValueError(f"Unknown figure kind '{kind}'; expected one of {', '.join(self.FIGURE_KINDS)}")
 
     def _check_panels_params(self, params: dict[str, Any]) -> None:
@@ -8838,6 +8857,21 @@ class DataAdaptor:
                    for s_ in inp.get('gene_sets') or []]
         return groups
 
+    def _check_trend_inputs_present(self, position: dict[str, Any], params: dict[str, Any]) -> None:
+        """A trend figure whose line, column or embedding is gone cannot be
+        drawn: the plot would otherwise fail with a 400 that reads like a
+        mistake in the request."""
+        lines = {line.get('name') for line in self.get_lines()}
+        for entry in position.get('lines') or []:
+            if entry['name'] not in lines:
+                raise FigureInputMissing(f"Drawn line '{entry['name']}' no longer exists; the figure cannot be drawn")
+        for col in [position.get('column'), *(params.get('split_by') or [])]:
+            if col and col not in self.adata.obs.columns:
+                raise FigureInputMissing(f"Column '{col}' no longer exists; the figure cannot be drawn")
+        emb = position.get('embedding')
+        if emb and emb not in self.adata.obsm:
+            raise FigureInputMissing(f"Embedding '{emb}' no longer exists; the figure cannot be drawn")
+
     @staticmethod
     def _figure_gene_sets(sets: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Name and genes of each set, plus its down genes when it has any:
@@ -8917,6 +8951,15 @@ class DataAdaptor:
             return f"Panels: {inputs['embedding']}"
         if kind == 'cnv_plot':
             return f"CNV plot: {inputs['key']}"
+        if kind == 'expression_trend':
+            names = [s['name'] for s in inputs['gene_sets']] + list(inputs['genes'])
+            what = ', '.join(names[:3]) + (f' and {len(names) - 3} more' if len(names) > 3 else '')
+            pos = inputs['position']
+            axis = {'line': lambda: 'along ' + ', '.join(entry['name'] for entry in pos.get('lines') or []),
+                    'obs': lambda: f"along {pos.get('column')}",
+                    'embedding': lambda: f"along {pos.get('embedding')} {int(pos.get('dim', 0)) + 1}",
+                    'groups': lambda: f"by {pos.get('column')}"}[pos['source']]()
+            return f'Trend: {what} {axis}'
         if kind in ('enrichment_heatmap', 'enrichment_network'):
             keys = inputs['enrichment_keys']
             store = self._enrichment_store()
@@ -8964,6 +9007,8 @@ class DataAdaptor:
             self._check_dotplot_params(merged)
         if kind == 'cnv_plot':
             self._check_cnv_params(merged)
+        if kind == 'expression_trend':
+            self._trend_params(merged)
         if kind == 'enrichment_heatmap':
             self._check_enrichment_order_params(merged)
         if kind == 'embedding_panels':
@@ -8999,15 +9044,23 @@ class DataAdaptor:
     def _loggable_inputs(inputs: dict[str, Any]) -> dict[str, Any]:
         """Inputs as they go into the record: an index list beyond the record's
         selection cap is replaced by its size (the figure itself keeps it)."""
-        idx = inputs.get('cell_indices')
-        if not idx:
-            return dict(inputs)
-        out = {k: v for k, v in inputs.items() if k != 'cell_indices'}
-        out['n_cell_indices'] = len(idx)
-        if len(idx) <= SELECTION_CAP:
-            out['cell_indices'] = list(idx)
-        else:
-            out['cell_indices_omitted'] = True
+        def capped(entry: dict[str, Any]) -> dict[str, Any]:
+            idx = entry.get('cell_indices')
+            if not idx:
+                return dict(entry)
+            out = {k: v for k, v in entry.items() if k != 'cell_indices'}
+            out['n_cell_indices'] = len(idx)
+            if len(idx) <= SELECTION_CAP:
+                out['cell_indices'] = list(idx)
+            else:
+                out['cell_indices_omitted'] = True
+            return out
+
+        out = capped(inputs)
+        # A trend figure's lines carry their own cells.
+        pos = out.get('position')
+        if isinstance(pos, dict) and isinstance(pos.get('lines'), list):
+            out['position'] = {**pos, 'lines': [capped(e) if isinstance(e, dict) else e for e in pos['lines']]}
         return out
 
     @staticmethod
@@ -9075,6 +9128,8 @@ class DataAdaptor:
                     self._check_dotplot_params(merged)
                 if record['kind'] == 'cnv_plot':
                     self._check_cnv_params(merged)
+                if record['kind'] == 'expression_trend':
+                    self._trend_params(merged)
                 if record['kind'] == 'enrichment_heatmap':
                     self._check_enrichment_order_params(merged)
                 if record['kind'] == 'embedding_panels':
@@ -9278,6 +9333,15 @@ class DataAdaptor:
             return out
         if kind == 'embedding_panels':
             return self._panels_figure_summary(record, params) | {'figure_id': figure_id, 'kind': kind}
+        if kind == 'expression_trend':
+            inp = record['inputs']
+            self._check_trend_inputs_present(inp['position'], params)
+            out = self.trend_data(inp['gene_sets'], inp['genes'], inp['position'], transform=inp.get('transform'),
+                                  cell_indices=self._figure_cells(inp),
+                                  **{k: params[k] for k in _TREND_PARAM_KEYS if k in params})
+            out['figure_id'] = figure_id
+            out['kind'] = kind
+            return out
         if kind == 'cnv_plot':
             from skopia import cnv as cnv_mod  # noqa: PLC0415
             from skopia.heatmap import level_order  # noqa: PLC0415
