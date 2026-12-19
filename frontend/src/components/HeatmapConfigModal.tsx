@@ -40,6 +40,7 @@ const CATEGORY_NAMES: Record<GeneSetCategoryType, string> = {
   spatial: 'Spatial',
   marker_genes: 'Marker Genes',
   line_association: 'Line Association',
+  template_match: 'Template Match',
   enrichment: 'Enrichment',
 }
 
@@ -103,7 +104,7 @@ export default function HeatmapConfigModal({ config, onApply, onCancel }: Props)
   const nonEmptySets = allGeneSets.filter((gs) => gs.genes.length > 0)
 
   // Initialize from existing config or defaults
-  const [plotType, setPlotType] = useState<'heatmap' | 'dotplot'>(config?.plotType ?? 'heatmap')
+  const [plotType, setPlotType] = useState<'heatmap' | 'dotplot' | 'trend'>(config?.plotType ?? 'heatmap')
   const [rowSource, setRowSource] = useState<'gene_sets' | 'markers'>(config?.markerSource ? 'markers' : 'gene_sets')
   const [selectedIds, setSelectedIds] = useState<Set<string>>(
     () => restoreSelectedIds(config?.selectedGeneSets ?? [], nonEmptySets)

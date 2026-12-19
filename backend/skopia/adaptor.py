@@ -5907,7 +5907,6 @@ class DataAdaptor:
             'background': p['background'], 'transform': transform,
         }
 
-    TREND_AXIS_KEYS = ('binning', 'n_points', 'window_fraction', 'n_bins', 'bin_spacing', 'min_cells')
     TEMPLATE_GENE_CHUNK = 2000
 
     def prepare_template_match(

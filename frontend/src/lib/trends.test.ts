@@ -1,0 +1,179 @@
+import { describe, it, expect } from 'vitest'
+import {
+  TREND_DEFAULTS, trendRequest, trendPanels, templatePreset, templateFromLine, interpolate, templateForAxis,
+  type TrendData, type TrendOptions,
+} from './trends'
+import type { HeatmapConfig } from '../store'
+
+const BACKEND_TREND_DEFAULTS = {
+  binning: 'window', n_points: 50, window_fraction: 0.1, n_bins: 20, bin_spacing: 'width', min_cells: 10,
+  split_by: null, set_values: 'both', layout: 'auto', y_scale: 'minmax', band: 'none', show_cells: false,
+  background: '#16213e',
+}
+
+const trend = (over: Partial<TrendOptions> = {}): TrendOptions => ({
+  position: { source: 'line', lines: [{ name: 'L1' }, { name: 'L2', reversed: true }], measure: 'position' },
+  genes: ['Sox2'],
+  params: { ...TREND_DEFAULTS },
+  ...over,
+})
+
+const config = (t: TrendOptions): HeatmapConfig => ({
+  selectedGeneSets: [{ id: 'a', name: 'S', genes: ['g1', 'g2'], genesDown: ['g3'] }],
+  plotType: 'trend', trend: t,
+  cellOrdering: 'none', obsColumn: null, lineName: null, geneOrdering: 'as_provided', aggregateGeneSets: false, nBins: 50,
+})
+
+describe('TREND_DEFAULTS', () => {
+  it('equals the backend defaults, scoring aside (it comes from the config\'s own scoring)', () => {
+    expect(TREND_DEFAULTS).toEqual(BACKEND_TREND_DEFAULTS)
+  })
+})
+
+describe('trendRequest', () => {
+  it('sends each line\'s own cells and the mask, sets as rows and typed genes as rows', () => {
+    const body = trendRequest(config(trend()), [1, 2, 3], (name) => (name === 'L1' ? [5, 6] : undefined), 'log1p')
+    expect(body.gene_sets).toEqual([{ name: 'S', genes: ['g1', 'g2'], genes_down: ['g3'] }])
+    expect(body.genes).toEqual(['Sox2'])
+    expect(body.position).toEqual({
+      source: 'line', measure: 'position',
+      lines: [{ name: 'L1', reversed: false, cell_indices: [5, 6] }, { name: 'L2', reversed: true, cell_indices: null }],
+    })
+    expect(body.cell_indices).toEqual([1, 2, 3])
+    expect(body.transform).toBe('log1p')
+    expect(body.binning).toBe('window')
+    expect(body.gene_set_scoring_method).toBe('mean')       // a config without scoring scores as the Display defaults
+  })
+  it('passes other axes through unchanged', () => {
+    const body = trendRequest(config(trend({ position: { source: 'groups', column: 'stage', groups: ['E9.5', 'E13.5'] } })), null, () => undefined, null)
+    expect(body.position).toEqual({ source: 'groups', column: 'stage', groups: ['E9.5', 'E13.5'] })
+    expect(body.cell_indices).toBeNull()
+  })
+})
+
+const base = (over: Partial<TrendData>): TrendData => ({
+  x: { kind: 'continuous', label: 'position along L1', points: [0, 0.5, 1].map((x) => ({ x, lo: x, hi: x, label: null, n_cells: 20 })) },
+  rows: [], splits: [{ label: null, levels: [], n_cells: 60 }], split_by: [], dropped_splits: [], series: [],
+  n_cells_point: [[20, 20, 20]], n_cells: 60, layout: 'by_split', y_scale: 'minmax', set_values: 'both', band: 'none',
+  y_label: 'each line scaled to 0..1', notes: [], split_colors: null, value_range: [0, 1], label_columns: [],
+  background: '#16213e', transform: null,
+  ...over,
+})
+const s = (row: number, role: 'gene' | 'member' | 'score', gene: string | null, split = 0, values: (number | null)[] = [0, 1, null]) =>
+  ({ row, role, gene, split, values, lo: null, hi: null, cells: null })
+
+describe('trendPanels', () => {
+  it('one panel, a color per row, a set\'s members thin under its score', () => {
+    const panels = trendPanels(base({
+      rows: [{ name: 'S', kind: 'set', genes: ['a', 'b'] }, { name: 'Sox2', kind: 'gene', genes: ['Sox2'] }],
+      series: [s(0, 'member', 'a'), s(0, 'member', 'b'), s(0, 'score', null), s(1, 'gene', 'Sox2')],
+    }))
+    expect(panels).toHaveLength(1)
+    const [a, b, score, sox] = panels[0].lines
+    expect(a.color).toBe(b.color)
+    expect(a.color).toBe(score.color)
+    expect(sox.color).not.toBe(score.color)
+    expect(a.width).toBeLessThan(score.width)
+    expect(a.opacity).toBeLessThan(1)
+    expect(score.label).toBe('S (score)')
+    expect(a.label).toBe('a')
+    expect(a.values).toEqual([0, 1, null])                  // a gap stays a gap
+  })
+  it('one set alone: a color per member, the score in the ink color', () => {
+    const panels = trendPanels(base({
+      rows: [{ name: 'S', kind: 'set', genes: ['a', 'b'] }],
+      series: [s(0, 'member', 'a'), s(0, 'member', 'b'), s(0, 'score', null)],
+    }), '#111111')
+    const [a, b, score] = panels[0].lines
+    expect(a.color).not.toBe(b.color)
+    expect(score.color).toBe('#111111')
+  })
+  it('one panel per split under by_split', () => {
+    const panels = trendPanels(base({
+      rows: [{ name: 'Sox2', kind: 'gene', genes: ['Sox2'] }],
+      splits: [{ label: 'E9.5', levels: ['E9.5'], n_cells: 30 }, { label: 'E13.5', levels: ['E13.5'], n_cells: 40 }],
+      split_by: ['stage'], series: [s(0, 'gene', 'Sox2', 0), s(0, 'gene', 'Sox2', 1)],
+    }))
+    expect(panels.map((p) => [p.title, p.nCells, p.lines.length])).toEqual([['E9.5', 30, 1], ['E13.5', 40, 1]])
+  })
+  it('one panel per row under by_row, a color per split, the column\'s own colors first', () => {
+    const panels = trendPanels(base({
+      layout: 'by_row',
+      rows: [{ name: 'S', kind: 'set', genes: ['a', 'b'] }, { name: 'Sox2', kind: 'gene', genes: ['Sox2'] }],
+      splits: [{ label: 'E9.5', levels: ['E9.5'], n_cells: 30 }, { label: 'E13.5', levels: ['E13.5'], n_cells: 40 }],
+      split_by: ['stage'], split_colors: { 'E9.5': '#ff0000' },
+      series: [s(0, 'score', null, 0), s(1, 'gene', 'Sox2', 0), s(0, 'score', null, 1), s(1, 'gene', 'Sox2', 1)],
+    }))
+    expect(panels.map((p) => p.title)).toEqual(['S', 'Sox2'])
+    expect(panels[0].nCells).toBe(60)
+    const [early, late] = panels[0].lines
+    expect(early.label).toBe('E9.5')
+    expect(early.color).toBe('#ff0000')
+    expect(late.color).not.toBe('#ff0000')
+    expect(panels[1].lines[0].color).toBe('#ff0000')       // a split keeps its color in every panel
+  })
+  it('by_row without a split: a set\'s panel colors its members', () => {
+    const panels = trendPanels(base({
+      layout: 'by_row',
+      rows: [{ name: 'S', kind: 'set', genes: ['a', 'b'] }, { name: 'Sox2', kind: 'gene', genes: ['Sox2'] }],
+      series: [s(0, 'member', 'a'), s(0, 'member', 'b'), s(0, 'score', null), s(1, 'gene', 'Sox2')],
+    }))
+    expect(panels).toHaveLength(2)
+    expect(panels[0].lines[0].color).not.toBe(panels[0].lines[1].color)
+  })
+})
+
+describe('templatePreset', () => {
+  const argmax = (y: number[]) => y.indexOf(Math.max(...y))
+  const argmin = (y: number[]) => y.indexOf(Math.min(...y))
+  it('peaks and troughs sit at the center', () => {
+    const p = templatePreset('peak', 0.3, 11)
+    expect(p.x).toHaveLength(11)
+    expect(p.x[0]).toBe(0)
+    expect(p.x[10]).toBe(1)
+    expect(p.x[argmax(p.y)]).toBeCloseTo(0.3)
+    const t = templatePreset('trough', 0.7, 11)
+    expect(t.x[argmin(t.y)]).toBeCloseTo(0.7)
+  })
+  it('rising and late cross the middle at the center; falling and early mirror them', () => {
+    for (const kind of ['rising', 'late'] as const) {
+      const p = templatePreset(kind, 0.4, 101)
+      expect(interpolate(p.x, p.y, 0.4)).toBeCloseTo(0.5, 1)
+      expect(p.y[0]).toBeLessThan(p.y[100])
+    }
+    for (const kind of ['falling', 'early'] as const) {
+      const p = templatePreset(kind, 0.4, 101)
+      expect(interpolate(p.x, p.y, 0.4)).toBeCloseTo(0.5, 1)
+      expect(p.y[0]).toBeGreaterThan(p.y[100])
+    }
+  })
+})
+
+describe('interpolate', () => {
+  it('is linear between control points and flat past the ends', () => {
+    expect(interpolate([0, 1], [0, 2], 0.25)).toBe(0.5)
+    expect(interpolate([0, 1], [0, 2], -3)).toBe(0)
+    expect(interpolate([0, 1], [0, 2], 9)).toBe(2)
+    expect(interpolate([1, 0], [2, 0], 0.25)).toBe(0.5)     // control points in any order
+  })
+})
+
+describe('templateForAxis and templateFromLine', () => {
+  it('maps a 0..1 shape onto a continuous axis\'s range', () => {
+    const data = base({ x: { kind: 'continuous', label: 'dpt', points: [2, 4, 6].map((x) => ({ x, lo: x, hi: x, label: null, n_cells: 20 })) } })
+    expect(templateForAxis(data, { x: [0, 1], y: [0, 1] })).toEqual({ x: [2, 6], y: [0, 1] })
+  })
+  it('reads a 0..1 shape at evenly spaced labels on a groups axis', () => {
+    const data = base({ x: { kind: 'groups', label: 'stage', points: ['a', 'b', 'c'].map((label) => ({ x: null, lo: null, hi: null, label, n_cells: 20 })) } })
+    expect(templateForAxis(data, { x: [0, 1], y: [0, 1] })).toEqual({ labels: ['a', 'b', 'c'], y: [0, 0.5, 1] })
+  })
+  it('a plotted line becomes a template over its own points, gaps left out', () => {
+    const data = base({})
+    const line = trendPanels(base({ rows: [{ name: 'g', kind: 'gene', genes: ['g'] }], series: [s(0, 'gene', 'g', 0, [0.2, null, 0.9])] }))[0].lines[0]
+    expect(templateFromLine(data, line)).toEqual({ x: [0, 1], y: [0.2, 0.9] })
+  })
+  it('on a groups axis every label gets a value: a gap is read between its neighbors', () => {
+    const data = base({ x: { kind: 'groups', label: 'stage', points: ['a', 'b', 'c'].map((label) => ({ x: null, lo: null, hi: null, label, n_cells: 20 })) } })
+    expect(templateFromLine(data, { values: [0.2, null, 0.8] })).toEqual({ labels: ['a', 'b', 'c'], y: [0.2, 0.5, 0.8] })
+  })
+})

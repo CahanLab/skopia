@@ -1,0 +1,296 @@
+/** The trend plot (Expression tab and Figures tab): expression on y against
+ *  a cell position on x, from `POST /api/trends/data`; and template matching,
+ *  `POST /api/trends/template_match`. Request building, panel and color rules
+ *  and template shapes live here so they are unit-testable. */
+
+import type { HeatmapConfig } from '../store'
+import { geneSetGroupWire } from './markerSelection'
+import { DEFAULT_GENE_SET_SCORING, scoringParams } from './geneSetScoring'
+
+/** The x axis. Line cells are not stored: they are each line's selection,
+ *  read when the request is made (`trendRequest`). */
+export type TrendPosition =
+  | { source: 'line'; lines: { name: string; reversed?: boolean }[]; measure: 'position' | 'distance' | 'signed_distance' }
+  | { source: 'obs'; column: string }
+  | { source: 'embedding'; embedding: string; dim: number }
+  | { source: 'groups'; column: string; groups?: string[] | null }
+
+/** The plot's params, named as the backend and the figure record name them.
+ *  Set scoring is not here: it is the config's `geneSetScoring`. */
+export interface TrendParams {
+  binning: 'window' | 'bins'
+  n_points: number
+  window_fraction: number
+  n_bins: number
+  bin_spacing: 'width' | 'cells'
+  min_cells: number
+  split_by: string[] | null
+  set_values: 'both' | 'genes' | 'score'
+  layout: 'auto' | 'by_split' | 'by_row'
+  y_scale: 'minmax' | 'zscore' | 'values'
+  band: 'none' | 'sem' | 'sd'
+  show_cells: boolean
+  background: string
+}
+
+export interface TrendOptions {
+  position: TrendPosition
+  /** Single genes, each its own row, besides the config's gene sets. */
+  genes: string[]
+  params: TrendParams
+}
+
+/** backend `trends.DEFAULTS`, the scoring fields aside; a test pins them. */
+export const TREND_DEFAULTS: TrendParams = {
+  binning: 'window', n_points: 50, window_fraction: 0.1, n_bins: 20, bin_spacing: 'width', min_cells: 10,
+  split_by: null, set_values: 'both', layout: 'auto', y_scale: 'minmax', band: 'none', show_cells: false,
+  background: '#16213e',
+}
+
+export interface TrendPoint { x: number | null; lo: number | null; hi: number | null; label: string | null; n_cells: number }
+
+export interface TrendSeries {
+  row: number
+  role: 'gene' | 'member' | 'score'
+  gene: string | null
+  split: number
+  values: (number | null)[]
+  lo: (number | null)[] | null
+  hi: (number | null)[] | null
+  cells: { x: (number | null)[]; y: (number | null)[] } | null
+}
+
+export interface TrendData {
+  x: { kind: 'continuous' | 'groups'; label: string; points: TrendPoint[] }
+  rows: { name: string; kind: 'set' | 'gene'; genes: string[] }[]
+  splits: { label: string | null; levels: string[]; n_cells: number }[]
+  split_by: string[]
+  dropped_splits: { label: string | null; n_cells: number }[]
+  series: TrendSeries[]
+  n_cells_point: number[][]
+  n_cells: number
+  layout: 'by_split' | 'by_row'
+  y_scale: TrendParams['y_scale']
+  set_values: TrendParams['set_values']
+  band: TrendParams['band']
+  y_label: string
+  notes: string[]
+  split_colors: Record<string, string> | null
+  value_range: [number, number]
+  label_columns: string[]
+  background: string
+  transform: 'log1p' | null
+  figure_id?: string
+  kind?: 'expression_trend'
+}
+
+export interface TemplateMatchGene {
+  gene: string
+  r: number | null
+  z: number | null
+  p: number | null
+  q: number | null
+  mean: number | null
+  pct: number | null
+  peak_x: number | null
+  peak_label: string | null
+  profile: (number | null)[]
+}
+
+export interface TemplateMatchResult {
+  genes: TemplateMatchGene[]
+  points: TrendPoint[]
+  template: number[]
+  x_label: string
+  x_kind: 'continuous' | 'groups'
+  n_cells: number
+  n_candidates: number
+  n_tested: number
+  n_passing: number
+  n_skipped: number
+  method: 'pearson' | 'spearman'
+  direction: 'similar' | 'opposite' | 'both'
+  max_q: number | null
+  top_n: number
+  min_cells_expressing: number
+}
+
+export type TrendTemplate = { x: number[]; y: number[] } | { labels: string[]; y: number[] }
+
+/** The config's trend options, defaults filled in (a config saved without them reads as defaults). */
+export function trendOptionsOf(config: HeatmapConfig): TrendOptions | null {
+  const t = config.trend
+  if (!t) return null
+  return { ...t, genes: t.genes ?? [], params: { ...TREND_DEFAULTS, ...(t.params ?? {}) } }
+}
+
+/** The position as the backend takes it: each line carries its own cells
+ *  (its selection, or null for every plotted cell). */
+export function positionWire(position: TrendPosition, lineCells: (name: string) => number[] | undefined) {
+  if (position.source !== 'line') return position
+  return {
+    source: 'line' as const, measure: position.measure,
+    lines: position.lines.map((l) => ({ name: l.name, reversed: Boolean(l.reversed), cell_indices: lineCells(l.name) ?? null })),
+  }
+}
+
+/** The body of `POST /api/trends/data`: every gene set is a row, and so is
+ *  every typed gene. `cells` is the mask (null = every cell). */
+export function trendRequest(
+  config: HeatmapConfig, cells: number[] | null, lineCells: (name: string) => number[] | undefined,
+  transform: 'log1p' | null,
+) {
+  const t = trendOptionsOf(config)
+  if (!t) throw new Error('This configuration has no trend options')
+  return {
+    gene_sets: (config.selectedGeneSets ?? []).map(geneSetGroupWire),
+    genes: t.genes,
+    position: positionWire(t.position, lineCells),
+    transform,
+    cell_indices: cells,
+    ...t.params,
+    ...scoringParams(config.geneSetScoring ?? DEFAULT_GENE_SET_SCORING),
+  }
+}
+
+/** Same as the CNV plot's: tab10. */
+export const TREND_PALETTE = [
+  '#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd',
+  '#8c564b', '#e377c2', '#bcbd22', '#17becf', '#aec7e8',
+]
+
+export interface TrendLine {
+  key: string
+  label: string
+  color: string
+  width: number
+  opacity: number
+  values: (number | null)[]
+  lo: (number | null)[] | null
+  hi: (number | null)[] | null
+  cells: TrendSeries['cells']
+  /** What the line is, for "use as template" and the legend. */
+  series: TrendSeries
+}
+
+export interface TrendPanel { title: string | null; nCells: number; lines: TrendLine[] }
+
+const pick = (i: number) => TREND_PALETTE[i % TREND_PALETTE.length]
+
+/** The panels to draw. One panel per split (by_split) or per row (by_row).
+ *  Colors: lines in one panel that differ by split are colored by split (the
+ *  column's own colors first, so a split keeps its color in every panel);
+ *  otherwise by row, a set's members thin in its color under its score;
+ *  and where a panel holds one set alone, a color per member with the score
+ *  in `ink`. */
+export function trendPanels(data: TrendData, ink = '#e0e0e0'): TrendPanel[] {
+  const split = data.splits.length > 1 || data.split_by.length > 0
+  const splitColor = (i: number) => {
+    const level = data.splits[i]?.levels[0]
+    return (data.split_by.length === 1 && level != null && data.split_colors?.[level]) || pick(i)
+  }
+  const line = (sr: TrendSeries, color: string, label: string): TrendLine => ({
+    key: `${sr.row}:${sr.role}:${sr.gene ?? ''}:${sr.split}`, label, color,
+    width: sr.role === 'member' ? 1 : sr.role === 'score' ? 2.5 : 2,
+    opacity: sr.role === 'member' ? 0.45 : 1,
+    values: sr.values, lo: sr.lo, hi: sr.hi, cells: sr.cells, series: sr,
+  })
+  const rowLabel = (sr: TrendSeries) => (sr.role === 'score' ? `${data.rows[sr.row].name} (score)` : sr.gene ?? data.rows[sr.row].name)
+
+  // Lines colored by row; a panel holding one set alone colors its members.
+  const byRow = (series: TrendSeries[]): TrendLine[] => {
+    const rows = [...new Set(series.map((sr) => sr.row))]
+    const lone = rows.length === 1 && data.rows[rows[0]].kind === 'set' && series.some((sr) => sr.role === 'member')
+    let member = 0
+    return series.map((sr) => {
+      if (lone) return line(sr, sr.role === 'score' ? ink : pick(member++), rowLabel(sr))
+      return line(sr, pick(sr.row), rowLabel(sr))
+    })
+  }
+
+  if (data.layout === 'by_split') {
+    return data.splits.map((sp, i) => ({
+      title: sp.label, nCells: sp.n_cells, lines: byRow(data.series.filter((sr) => sr.split === i)),
+    }))
+  }
+  return data.rows.map((row, r) => {
+    const series = data.series.filter((sr) => sr.row === r)
+    return {
+      title: row.name, nCells: data.n_cells,
+      lines: split
+        ? series.map((sr) => line(sr, splitColor(sr.split), data.splits[sr.split].label ?? 'all cells'))
+        : byRow(series),
+    }
+  })
+}
+
+/** Linear between control points (in any order), flat past the ends. */
+export function interpolate(xs: number[], ys: number[], at: number): number {
+  const order = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b])
+  const x = order.map((i) => xs[i])
+  const y = order.map((i) => ys[i])
+  if (at <= x[0]) return y[0]
+  if (at >= x[x.length - 1]) return y[y.length - 1]
+  for (let i = 1; i < x.length; i++) {
+    if (at <= x[i]) {
+      const span = x[i] - x[i - 1]
+      return span === 0 ? y[i] : y[i - 1] + ((at - x[i - 1]) / span) * (y[i] - y[i - 1])
+    }
+  }
+  return y[y.length - 1]
+}
+
+export type TemplatePresetKind = 'rising' | 'falling' | 'peak' | 'trough' | 'early' | 'late'
+
+export const TEMPLATE_PRESETS: { value: TemplatePresetKind; label: string }[] = [
+  { value: 'rising', label: 'rising' }, { value: 'falling', label: 'falling' },
+  { value: 'peak', label: 'peak' }, { value: 'trough', label: 'dip' },
+  { value: 'late', label: 'switches on' }, { value: 'early', label: 'switches off' },
+]
+
+/** A shape on [0, 1] with `n` control points. Rising and falling are ramps
+ *  through 0.5 at `center`; late and early are steep steps there; a peak
+ *  or a dip is centered there. */
+export function templatePreset(kind: TemplatePresetKind, center: number, n: number): { x: number[]; y: number[] } {
+  const c = Math.min(1, Math.max(0, center))
+  const count = Math.max(2, Math.round(n))
+  const x = Array.from({ length: count }, (_, i) => i / (count - 1))
+  const ramp = (v: number) => (v <= c ? (c === 0 ? 0.5 : 0.5 * (v / c)) : (c === 1 ? 0.5 : 0.5 + 0.5 * ((v - c) / (1 - c))))
+  const step = (v: number) => 1 / (1 + Math.exp(-(v - c) / 0.04))
+  const bump = (v: number) => Math.exp(-(((v - c) / 0.15) ** 2))
+  const f: Record<TemplatePresetKind, (v: number) => number> = {
+    rising: ramp, falling: (v) => 1 - ramp(v), late: step, early: (v) => 1 - step(v), peak: bump, trough: (v) => 1 - bump(v),
+  }
+  return { x, y: x.map((v) => Math.round(f[kind](v) * 1000) / 1000) }
+}
+
+/** A shape drawn on [0, 1] as the backend's template for this axis: on a
+ *  continuous axis, x stretched over the plotted range (in the axis's units);
+ *  on a groups axis, one value per label, read at evenly spaced places. */
+export function templateForAxis(data: Pick<TrendData, 'x'>, shape: { x: number[]; y: number[] }): TrendTemplate {
+  const pts = data.x.points
+  if (data.x.kind === 'groups') {
+    const labels = pts.map((p) => p.label ?? '')
+    return { labels, y: labels.map((_, i) => interpolate(shape.x, shape.y, labels.length > 1 ? i / (labels.length - 1) : 0)) }
+  }
+  const xs = pts.map((p) => p.x).filter((v): v is number => v != null)
+  let lo = Infinity, hi = -Infinity
+  for (const v of xs) { if (v < lo) lo = v; if (v > hi) hi = v }
+  if (!Number.isFinite(lo)) { lo = 0; hi = 1 }
+  return { x: shape.x.map((v) => lo + v * (hi - lo)), y: [...shape.y] }
+}
+
+/** A plotted line as a template, over the points it has a value at. On a
+ *  groups axis the backend needs a value for every label, so a gap is read
+ *  between its neighbors by label position. */
+export function templateFromLine(data: Pick<TrendData, 'x'>, line: Pick<TrendLine, 'values'>): TrendTemplate {
+  const keep = line.values.map((v, i) => (v == null ? -1 : i)).filter((i) => i >= 0)
+  if (data.x.kind === 'groups') {
+    const ys = keep.map((i) => line.values[i] as number)
+    return {
+      labels: data.x.points.map((p) => p.label ?? ''),
+      y: data.x.points.map((_, i) => (line.values[i] ?? (keep.length ? interpolate(keep, ys, i) : 0))),
+    }
+  }
+  return { x: keep.map((i) => data.x.points[i].x as number), y: keep.map((i) => line.values[i] as number) }
+}

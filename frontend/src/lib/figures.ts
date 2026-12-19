@@ -204,7 +204,7 @@ export interface HeatmapConfigLike {
   cellIndices?: number[] | null
   markerSource?: MarkerSource | null
   dotplot?: Partial<DotplotOptions>
-  plotType?: 'heatmap' | 'dotplot'
+  plotType?: 'heatmap' | 'dotplot' | 'trend'
   /** Heatmap only: labels of obsColumn to keep, in order; null = all. */
   groups?: string[] | null
   /** Heatmap aggregates: one column per group (see `groupColumnsFor`). */

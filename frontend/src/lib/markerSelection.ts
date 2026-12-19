@@ -119,7 +119,7 @@ export function markerSummary(src: MarkerSource): string {
 }
 
 export type NormalizedHeatmapConfig = HeatmapConfig & {
-  plotType: 'heatmap' | 'dotplot'
+  plotType: 'heatmap' | 'dotplot' | 'trend'
   markerSource: MarkerSource | null
   dotplot: DotplotOptions
 }

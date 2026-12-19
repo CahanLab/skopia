@@ -3,7 +3,7 @@
  *  marker modal list. */
 import type { GeneSet, GeneSetCategoryType } from '../store'
 
-export const CATEGORY_ORDER: GeneSetCategoryType[] = ['manual', 'gene_clusters', 'similar_genes', 'diff_exp', 'spatial', 'marker_genes', 'line_association', 'enrichment']
+export const CATEGORY_ORDER: GeneSetCategoryType[] = ['manual', 'gene_clusters', 'similar_genes', 'diff_exp', 'spatial', 'marker_genes', 'line_association', 'template_match', 'enrichment']
 export interface FlatGeneSet {
   id: string
   name: string

@@ -1,5 +1,6 @@
 import { DEFAULT_TEXT_STYLE, type TextAnnotation, type TextStyle } from './lib/textAnnotations'
 import type { MarkerSource, DotplotOptions } from './lib/markerSelection'
+import type { TrendOptions } from './lib/trends'
 import type { GeneSetScoring } from './lib/geneSetScoring'
 import { create } from 'zustand'
 import { transformPoint, transformPoints, pointInPolygon, shapeOverlapsHull, type ShapeAffine } from './utils/shapeTransform'
@@ -123,7 +124,7 @@ export interface GeneSet {
 }
 
 // Category types for organizing gene sets
-export type GeneSetCategoryType = 'manual' | 'gene_clusters' | 'similar_genes' | 'diff_exp' | 'spatial' | 'marker_genes' | 'line_association' | 'enrichment'
+export type GeneSetCategoryType = 'manual' | 'gene_clusters' | 'similar_genes' | 'diff_exp' | 'spatial' | 'marker_genes' | 'line_association' | 'template_match' | 'enrichment'
 
 export type GeneSetManagerTab = 'new' | 'edit' | 'merge'
 
@@ -200,6 +201,13 @@ export const createDefaultCategories = (): Record<GeneSetCategoryType, GeneSetCa
   line_association: {
     type: 'line_association',
     name: 'Line Association',
+    expanded: true,
+    folders: [],
+    geneSets: [],
+  },
+  template_match: {
+    type: 'template_match',
+    name: 'Template Match',
     expanded: true,
     folders: [],
     geneSets: [],
@@ -529,13 +537,15 @@ export interface HeatmapConfig {
   // How an aggregate row (aggregateGeneSets) scores its set: Display's
   // options. Absent on configs saved before it: the Display defaults.
   geneSetScoring?: GeneSetScoring
-  // Heatmap (genes × ordered cells) or scanpy-style dot plot (genes × groups).
+  // Heatmap (genes × ordered cells), scanpy-style dot plot (genes × groups)
+  // or trend plot (expression against a cell position, `trend`).
   // Absent on configs saved before dot plots existed: read as 'heatmap'.
-  plotType?: 'heatmap' | 'dotplot'
+  plotType?: 'heatmap' | 'dotplot' | 'trend'
   // A stored marker run as the row source, with the selection on it; the
   // groups are resolved server-side at request time, never frozen here.
   markerSource?: MarkerSource | null
   dotplot?: DotplotOptions
+  trend?: TrendOptions
   cellOrdering: 'none' | 'category' | 'line_position' | 'line_distance' | 'category_then_position' | 'similarity' | 'category_then_similarity'
   obsColumn: string | null
   lineName: string | null
