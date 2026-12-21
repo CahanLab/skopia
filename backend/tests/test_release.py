@@ -8,6 +8,7 @@ change in any of them shows up here rather than half-way through a release.
 """
 import importlib.util
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -167,6 +168,13 @@ def test_notes_too_long_for_github_end_at_a_whole_entry_with_a_link():
 
 def test_the_real_changelog_rolls_and_its_notes_fit_a_github_release():
     text = (REPO / 'CHANGELOG.md').read_text()
+    if not release.unreleased_body(text).strip():
+        # Every release leaves Unreleased empty, and rolling an empty section is
+        # refused (prepare's own guard), so this failed on each release commit
+        # until the next entry. One entry lets the roll still run on the real
+        # file's headings and links.
+        text = re.sub(r'^## \[Unreleased\][^\n]*\n', '## [Unreleased]\n\n- An entry.\n',
+                      text, count=1, flags=re.M)
     rolled = release.roll_changelog(text, '9.9.9', '2026-10-03', URL)
     notes = release.release_notes(rolled, '9.9.9', limit=release.GITHUB_NOTES_LIMIT,
                                   full_url=f'{URL}/blob/v9.9.9/CHANGELOG.md')
